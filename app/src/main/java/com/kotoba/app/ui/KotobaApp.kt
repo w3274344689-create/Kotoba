@@ -103,6 +103,8 @@ fun KotobaApp(
     val settings by preferencesStore.settings.collectAsStateWithLifecycle()
     val bookmarkedIds by preferencesStore.bookmarks.collectAsStateWithLifecycle()
     val ttsStatus by audioPlayer.status.collectAsStateWithLifecycle()
+    val ttsEngineLabel by audioPlayer.activeEngineLabel.collectAsStateWithLifecycle()
+    val cachedAudioCount by audioPlayer.cachedClipCount.collectAsStateWithLifecycle()
 
     val allKanaFlow = remember(repository) { repository.observeAllKana() }
     val totalVocabCountFlow = remember(repository) { repository.observeTotalVocabCount() }
@@ -174,7 +176,6 @@ fun KotobaApp(
     var activeSessionItems by remember { mutableStateOf<List<RecallItem>?>(null) }
     var wordOfTheDay by remember { mutableStateOf<VocabEntity?>(null) }
     var wotdOffset by remember { mutableIntStateOf(0) }
-    var hasWarnedTts by remember { mutableStateOf(false) }
 
     LaunchedEffect(wotdOffset) {
         wordOfTheDay = repository.getWordOfTheDay(seedOffset = wotdOffset)
@@ -224,20 +225,18 @@ fun KotobaApp(
     }
 
     fun speakJapaneseWithGuidance(text: String, explicitSlow: Boolean) {
-        val spoke = audioPlayer.speakJapanese(text, slow = explicitSlow || settings.slowSpeechDefault)
-        if (!spoke && !hasWarnedTts && (ttsStatus == TtsStatus.MISSING_JAPANESE_VOICE || ttsStatus == TtsStatus.UNAVAILABLE)) {
-            hasWarnedTts = true
-            scope.launch {
-                val res = snackbarHostState.showSnackbar(
-                    message = "未检测到离线日语语音包，暂时静音",
-                    actionLabel = "去安装",
-                    duration = SnackbarDuration.Long
-                )
-                if (res == SnackbarResult.ActionPerformed) {
-                    audioPlayer.openTtsSettings(context)
+        audioPlayer.speakJapanese(
+            text = text,
+            slow = explicitSlow || settings.slowSpeechDefault,
+            onError = { msg ->
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        message = msg,
+                        duration = SnackbarDuration.Short
+                    )
                 }
             }
-        }
+        )
     }
 
     val dueCount = remember(allFsrsStates, todayReviews) {
@@ -455,6 +454,8 @@ fun KotobaApp(
                                         totalCards = allKana.size + totalVocabCount,
                                         bookmarkCount = bookmarkedIds.size,
                                         ttsStatus = ttsStatus,
+                                        ttsEngineLabel = ttsEngineLabel,
+                                        cachedAudioCount = cachedAudioCount,
                                         settings = settings,
                                         onUpdateStudyGoal = { preferencesStore.updateStudyGoal(it) },
                                         onUpdateDailyNewLimit = { preferencesStore.updateDailyNewLimit(it) },
@@ -464,9 +465,12 @@ fun KotobaApp(
                                         onUpdateAutoSpeak = { preferencesStore.updateAutoSpeak(it) },
                                         onUpdateSlowSpeech = { preferencesStore.updateSlowSpeechDefault(it) },
                                         onOpenTtsSettings = { audioPlayer.openTtsSettings(context) },
-                                        onRetryTts = {
-                                            hasWarnedTts = false
-                                            audioPlayer.retryInit(context)
+                                        onRetryTts = { audioPlayer.retryInit(context) },
+                                        onClearAudioCache = {
+                                            audioPlayer.clearAudioCache()
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("已清空本地语音缓存")
+                                            }
                                         },
                                         onTestSpeak = { speakJapaneseWithGuidance("おはようございます", false) },
                                         onExportBackup = {

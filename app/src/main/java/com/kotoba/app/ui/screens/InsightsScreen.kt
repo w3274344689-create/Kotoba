@@ -81,6 +81,8 @@ fun InsightsScreen(
     totalCards: Int,
     bookmarkCount: Int,
     ttsStatus: TtsStatus,
+    ttsEngineLabel: String,
+    cachedAudioCount: Int,
     settings: UserSettings,
     onUpdateStudyGoal: (StudyGoal) -> Unit,
     onUpdateDailyNewLimit: (Int) -> Unit,
@@ -91,6 +93,7 @@ fun InsightsScreen(
     onUpdateSlowSpeech: (Boolean) -> Unit,
     onOpenTtsSettings: () -> Unit,
     onRetryTts: () -> Unit,
+    onClearAudioCache: () -> Unit,
     onTestSpeak: () -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
@@ -375,8 +378,8 @@ fun InsightsScreen(
                         ) {
                             Text("日语语音朗读 (TTS)", style = MaterialTheme.typography.titleMedium)
                             val (statusText, statusBg, statusFg) = when (ttsStatus) {
-                                TtsStatus.READY -> Triple(
-                                    "日语引擎就绪",
+                                TtsStatus.LOCAL_READY -> Triple(
+                                    "本地离线就绪",
                                     MaterialTheme.colorScheme.primaryContainer,
                                     MaterialTheme.colorScheme.onPrimaryContainer
                                 )
@@ -385,15 +388,10 @@ fun InsightsScreen(
                                     MaterialTheme.colorScheme.surfaceContainerHigh,
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                TtsStatus.MISSING_JAPANESE_VOICE -> Triple(
-                                    "缺少日语语音包",
-                                    MaterialTheme.colorScheme.errorContainer,
-                                    MaterialTheme.colorScheme.onErrorContainer
-                                )
-                                TtsStatus.UNAVAILABLE -> Triple(
-                                    "TTS 不可用",
-                                    MaterialTheme.colorScheme.errorContainer,
-                                    MaterialTheme.colorScheme.onErrorContainer
+                                TtsStatus.ONLINE_FALLBACK_READY -> Triple(
+                                    "在线兜底已启用",
+                                    MaterialTheme.colorScheme.tertiaryContainer,
+                                    MaterialTheme.colorScheme.onTertiaryContainer
                                 )
                             }
                             Surface(
@@ -409,35 +407,52 @@ fun InsightsScreen(
                             }
                         }
 
-                        if (ttsStatus == TtsStatus.MISSING_JAPANESE_VOICE || ttsStatus == TtsStatus.UNAVAILABLE) {
-                            Text(
-                                text = "部分手机未预装离线日语语音包。前往系统「文字转语音」选择 Google 语音引擎并下载日语，即可离线清晰朗读。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = onOpenTtsSettings,
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(50)
-                                ) {
-                                    Text("安装 / 设置语音", maxLines = 1)
-                                }
-                                OutlinedButton(
-                                    onClick = onRetryTts,
-                                    shape = RoundedCornerShape(50)
-                                ) {
-                                    Text("重新检测", maxLines = 1)
-                                }
-                            }
-                        } else {
-                            FilledTonalButton(
-                                onClick = onTestSpeak,
+                        Text(
+                            text = when (ttsStatus) {
+                                TtsStatus.LOCAL_READY -> "当前使用：$ttsEngineLabel（全离线发声）"
+                                TtsStatus.ONLINE_FALLBACK_READY ->
+                                    "手机自带语音无日语包，已自动启用国内直连日语发音，听过一次即自动缓存到本地（已缓存 $cachedAudioCount 条，之后断网也能播）。"
+                                TtsStatus.INITIALIZING -> "正在自动扫描本机全部语音引擎…"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Button(
+                            onClick = onTestSpeak,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Icon(KotobaIcons.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("试听日语发音（おはようございます）", maxLines = 1)
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onOpenTtsSettings,
+                                modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(50)
                             ) {
-                                Icon(KotobaIcons.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("试听日语发音（おはようございます）", maxLines = 1)
+                                Text("系统语音", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = onRetryTts,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text("重扫引擎", maxLines = 1)
+                            }
+                            if (cachedAudioCount > 0) {
+                                OutlinedButton(
+                                    onClick = onClearAudioCache,
+                                    shape = RoundedCornerShape(50)
+                                ) {
+                                    Text("清缓存", maxLines = 1)
+                                }
                             }
                         }
 
@@ -595,7 +610,7 @@ fun InsightsScreen(
                             .padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text("关于言叶 v1.0.0", style = MaterialTheme.typography.titleMedium)
+                        Text("关于言叶 v1.0.1", style = MaterialTheme.typography.titleMedium)
                         Text(
                             "• 内置只读内容库 (kotoba_content_v4.db，104 假名 + 8,154 词全量 N5–N1 精补词库) 与用户 FSRS 进度库物理分离。\n" +
                                 "• 支持 120Hz 高刷物理阻尼滚动、生词本专项回炉、30 天打卡热力图与 JSON 本地备份。\n" +

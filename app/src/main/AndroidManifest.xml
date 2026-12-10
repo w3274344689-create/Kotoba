@@ -2,7 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Strictly offline: ZERO network, boot, wakelock, alarm, or foreground-service permissions -->
+    <!-- On-demand HTTPS pronunciation fallback ONLY when device lacks local Japanese TTS.
+         ZERO boot, wakelock, alarm, location, or background-service permissions. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <queries>
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
@@ -12,6 +15,7 @@
     <application
         android:name=".KotobaApplication"
         android:allowBackup="true"
+        android:usesCleartextTraffic="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
