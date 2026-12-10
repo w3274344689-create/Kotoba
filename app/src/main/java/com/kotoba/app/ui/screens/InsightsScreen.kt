@@ -1,0 +1,673 @@
+package com.kotoba.app.ui.screens
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.kotoba.app.data.prefs.DarkModeOption
+import com.kotoba.app.data.prefs.StudyGoal
+import com.kotoba.app.data.prefs.UserSettings
+import com.kotoba.app.data.progress.FsrsCardEntity
+import com.kotoba.app.data.progress.ReviewLogEntity
+import com.kotoba.app.domain.audio.TtsStatus
+import com.kotoba.app.ui.components.KotobaIcons
+import com.kotoba.app.ui.theme.KotobaThemeSeed
+import java.util.Calendar
+import kotlin.math.roundToInt
+
+private val InsightsCardShape = RoundedCornerShape(24.dp)
+private val HeatmapCellShape = RoundedCornerShape(6.dp)
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+fun InsightsScreen(
+    allStates: List<FsrsCardEntity>,
+    recentLogs: List<ReviewLogEntity>,
+    jlptStages: List<JlptStageProgress>,
+    totalCards: Int,
+    bookmarkCount: Int,
+    ttsStatus: TtsStatus,
+    settings: UserSettings,
+    onUpdateStudyGoal: (StudyGoal) -> Unit,
+    onUpdateDailyNewLimit: (Int) -> Unit,
+    onUpdateRetention: (Double) -> Unit,
+    onUpdateThemeSeed: (KotobaThemeSeed) -> Unit,
+    onUpdateDarkMode: (DarkModeOption) -> Unit,
+    onUpdateAutoSpeak: (Boolean) -> Unit,
+    onUpdateSlowSpeech: (Boolean) -> Unit,
+    onOpenTtsSettings: () -> Unit,
+    onRetryTts: () -> Unit,
+    onTestSpeak: () -> Unit,
+    onExportBackup: () -> Unit,
+    onImportBackup: () -> Unit,
+    onStartBookmarkSession: () -> Unit
+) {
+    val listState = rememberLazyListState()
+    val haptic = LocalHapticFeedback.current
+
+    val (stableCount, consolidatingCount, weakCount) = remember(allStates) {
+        var stable = 0
+        var consolidating = 0
+        var weak = 0
+        for (st in allStates) {
+            when {
+                st.stability >= 21.0 -> stable++
+                st.stability >= 2.0 -> consolidating++
+                st.stability > 0.0 -> weak++
+            }
+        }
+        Triple(stable, consolidating, weak)
+    }
+
+    // 30-day heatmap buckets & streak calculation from SQLite review_logs
+    val (dailyBuckets, streakDays, total30dReviews) = remember(recentLogs) {
+        computeHeatmapStats(recentLogs, days = 30)
+    }
+
+    val totalDenominator = totalCards.coerceAtLeast(1).toFloat()
+    val isScrolled by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 }
+    }
+    val topBarColor by animateColorAsState(
+        targetValue = if (isScrolled) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.background,
+        animationSpec = tween(220),
+        label = "insightsTopBarColor"
+    )
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = { Text("洞察与设置", style = MaterialTheme.typography.titleLarge) },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = topBarColor)
+            )
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // 1. 30-Day Study Heatmap & Streak Hero Card
+            item(key = "heatmap", contentType = "heatmap") {
+                Card(
+                    shape = InsightsCardShape,
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    KotobaIcons.Flame,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "连续学习 $streakDays 天",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "近 30 天共提取 $total30dReviews 次 · 生词本 $bookmarkCount 词",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.82f)
+                                    )
+                                }
+                            }
+                            if (bookmarkCount > 0) {
+                                Surface(
+                                    onClick = onStartBookmarkSession,
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    contentColor = MaterialTheme.colorScheme.primary
+                                ) {
+                                    Text(
+                                        text = "练生词",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // 3 rows x 10 columns = 30-day activity heatmap
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            dailyBuckets.chunked(10).forEach { rowCounts ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    rowCounts.forEach { count ->
+                                        val alpha = when {
+                                            count == 0 -> 0.16f
+                                            count < 8 -> 0.40f
+                                            count < 20 -> 0.68f
+                                            else -> 0.96f
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .aspectRatio(1.45f)
+                                                .clip(HeatmapCellShape)
+                                                .background(MaterialTheme.colorScheme.onPrimary.copy(alpha = alpha))
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Study Goal & Daily Queue Plan
+            item(key = "study_plan", contentType = "card") {
+                val retentionPct = (settings.targetRetention * 100).roundToInt()
+                Card(
+                    shape = InsightsCardShape,
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("备考目标与每日队列", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "首页「开始主动回忆复习」将优先推送该阶段词库（已会 50 音可直接选 N5–N1）",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            StudyGoal.entries.forEach { goal ->
+                                FilterChip(
+                                    selected = settings.studyGoal == goal,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onUpdateStudyGoal(goal)
+                                    },
+                                    label = { Text(goal.shortLabel, maxLines = 1, softWrap = false) }
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("每轮队列容量（新词+复习）", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = "${settings.dailyNewLimit} 词",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Slider(
+                            value = settings.dailyNewLimit.toFloat(),
+                            onValueChange = { onUpdateDailyNewLimit(it.roundToInt()) },
+                            valueRange = 5f..40f
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("FSRS-5 目标记忆留存率", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = "$retentionPct%",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Slider(
+                            value = settings.targetRetention.toFloat(),
+                            onValueChange = { onUpdateRetention(it.toDouble()) },
+                            valueRange = 0.82f..0.96f
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("82% 轻松", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("90% 推荐均衡", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("96% 冲刺", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+
+            // 3. JLPT N5-N1 Mastery & FSRS Stability Breakdown
+            item(key = "mastery", contentType = "card") {
+                Card(
+                    shape = InsightsCardShape,
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("JLPT 分级掌握进度", style = MaterialTheme.typography.titleMedium)
+                        jlptStages.forEach { st ->
+                            val frac = if (st.total > 0) st.mastered.toFloat() / st.total else 0f
+                            StabilityBarRow(
+                                label = "JLPT N${st.level} · ${st.title}",
+                                valueLabel = "${st.mastered} / ${st.total}",
+                                fraction = frac
+                            )
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                        Text("FSRS 记忆稳定性分布", style = MaterialTheme.typography.titleMedium)
+                        StabilityBarRow("长期稳定 (S ≥ 21天)", "$stableCount 张", stableCount / totalDenominator)
+                        StabilityBarRow("主动巩固中 (2–21天)", "$consolidatingCount 张", consolidatingCount / totalDenominator)
+                        StabilityBarRow("薄弱 / 初学 (S < 2天)", "$weakCount 张", weakCount / totalDenominator)
+                    }
+                }
+            }
+
+            // 4. Japanese Offline TTS Diagnostics & Speech Preferences
+            item(key = "tts_card", contentType = "card") {
+                Card(
+                    shape = InsightsCardShape,
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("日语语音朗读 (TTS)", style = MaterialTheme.typography.titleMedium)
+                            val (statusText, statusBg, statusFg) = when (ttsStatus) {
+                                TtsStatus.READY -> Triple(
+                                    "日语引擎就绪",
+                                    MaterialTheme.colorScheme.primaryContainer,
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                TtsStatus.INITIALIZING -> Triple(
+                                    "检测中…",
+                                    MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                TtsStatus.MISSING_JAPANESE_VOICE -> Triple(
+                                    "缺少日语语音包",
+                                    MaterialTheme.colorScheme.errorContainer,
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                TtsStatus.UNAVAILABLE -> Triple(
+                                    "TTS 不可用",
+                                    MaterialTheme.colorScheme.errorContainer,
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = statusBg,
+                                contentColor = statusFg
+                            ) {
+                                Text(
+                                    text = statusText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        if (ttsStatus == TtsStatus.MISSING_JAPANESE_VOICE || ttsStatus == TtsStatus.UNAVAILABLE) {
+                            Text(
+                                text = "部分手机未预装离线日语语音包。前往系统「文字转语音」选择 Google 语音引擎并下载日语，即可离线清晰朗读。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = onOpenTtsSettings,
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(50)
+                                ) {
+                                    Text("安装 / 设置语音", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = onRetryTts,
+                                    shape = RoundedCornerShape(50)
+                                ) {
+                                    Text("重新检测", maxLines = 1)
+                                }
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = onTestSpeak,
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Icon(KotobaIcons.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("试听日语发音（おはようございます）", maxLines = 1)
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("切题自动朗读", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    "复习听辨题时自动播报日语发音",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(checked = settings.autoSpeak, onCheckedChange = onUpdateAutoSpeak)
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("默认慢速朗读（0.7x）", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    "更清晰分辨长音、促音与东京声调起伏",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(checked = settings.slowSpeechDefault, onCheckedChange = onUpdateSlowSpeech)
+                        }
+                    }
+                }
+            }
+
+            // 5. Appearance: Dark Mode + Washi Material You Palette
+            item(key = "appearance", contentType = "card") {
+                Card(
+                    shape = InsightsCardShape,
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("外观与和风动态配色", style = MaterialTheme.typography.titleMedium)
+
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            DarkModeOption.entries.forEachIndexed { idx, opt ->
+                                SegmentedButton(
+                                    selected = settings.darkMode == opt,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onUpdateDarkMode(opt)
+                                    },
+                                    shape = SegmentedButtonDefaults.itemShape(idx, DarkModeOption.entries.size)
+                                ) {
+                                    Text(opt.label, maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            KotobaThemeSeed.entries.forEach { seed ->
+                                FilterChip(
+                                    selected = settings.themeSeed == seed,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onUpdateThemeSeed(seed)
+                                    },
+                                    leadingIcon = {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(12.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(seed.previewHex))
+                                        )
+                                    },
+                                    label = { Text(seed.displayName, maxLines = 1, softWrap = false) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 6. Local JSON Backup & Restore (SAF - Zero Permissions Required)
+            item(key = "backup", contentType = "card") {
+                Card(
+                    shape = InsightsCardShape,
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("学习进度备份与恢复", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "完整导出 FSRS 记忆曲线、打卡记录、生词本与偏好设置至本地 JSON 文件，换机或重装随时恢复。",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = onExportBackup,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Icon(KotobaIcons.Upload, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("导出 JSON", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = onImportBackup,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Icon(KotobaIcons.Download, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("导入恢复", maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 7. About Kotoba v0.8.0
+            item(key = "about", contentType = "card") {
+                Card(
+                    shape = InsightsCardShape,
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text("关于言叶 v1.0.0", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "• 内置只读内容库 (kotoba_content_v4.db，104 假名 + 8,154 词全量 N5–N1 精补词库) 与用户 FSRS 进度库物理分离。\n" +
+                                "• 支持 120Hz 高刷物理阻尼滚动、生词本专项回炉、30 天打卡热力图与 JSON 本地备份。\n" +
+                                "• 适配 Android 6.0+（API 23）及以上手机、折叠屏与平板。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StabilityBarRow(label: String, valueLabel: String, fraction: Float) {
+    val animState = animateFloatAsState(
+        targetValue = fraction.coerceIn(0f, 1f),
+        animationSpec = tween(500, easing = FastOutSlowInEasing),
+        label = "stabilityBar"
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(label, style = MaterialTheme.typography.bodyMedium)
+            Text(valueLabel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+        }
+        LinearProgressIndicator(
+            progress = { animState.value },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(7.dp)
+                .clip(RoundedCornerShape(50)),
+            strokeCap = StrokeCap.Round
+        )
+    }
+}
+
+private fun computeHeatmapStats(
+    logs: List<ReviewLogEntity>,
+    days: Int = 30
+): Triple<List<Int>, Int, Int> {
+    val cal = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    val todayStart = cal.timeInMillis
+    val dayMs = 86_400_000L
+    val counts = IntArray(days)
+    val activeDayOffsets = HashSet<Int>()
+
+    for (log in logs) {
+        val diff = todayStart - log.reviewedAtEpochMs
+        val daysAgo = if (log.reviewedAtEpochMs >= todayStart) 0 else ((diff / dayMs).toInt() + 1)
+        if (daysAgo in 0 until days) {
+            counts[days - 1 - daysAgo]++
+        }
+        if (daysAgo >= 0) {
+            activeDayOffsets += daysAgo
+        }
+    }
+
+    var streak = 0
+    var cursor = if (0 in activeDayOffsets) 0 else 1
+    while (cursor in activeDayOffsets) {
+        streak++
+        cursor++
+    }
+
+    return Triple(counts.toList(), streak, counts.sum())
+}

@@ -1,0 +1,31 @@
+# Gradle & Build outputs
+.gradle/
+.kotlin/
+build/
+app/build/
+captures/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Local IDE & SDK configuration
+local.properties
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Signing & Secrets (NEVER commit)
+*.jks
+*.keystore
+keystore.properties
+.env
+.env.*
+
+# Python ETL caches & raw downloaded datasets (reproducible via scripts/)
+**/__pycache__/
+*.py[cod]
+.venv/
+venv/
+data/raw/
