@@ -7,11 +7,13 @@ import com.kotoba.app.data.content.ContentDatabase
 import com.kotoba.app.data.prefs.UserPreferencesStore
 import com.kotoba.app.data.progress.UserProgressDatabase
 import com.kotoba.app.data.repository.KotobaRepository
+import com.kotoba.app.domain.lyrics.LyricsStore
 
 class KotobaApplication : Application() {
     val contentDatabase: ContentDatabase by lazy { ContentDatabase.create(this) }
     val progressDatabase: UserProgressDatabase by lazy { UserProgressDatabase.create(this) }
     val preferencesStore: UserPreferencesStore by lazy { UserPreferencesStore(this) }
+    val lyricsStore: LyricsStore by lazy { LyricsStore(this) }
     val repository: KotobaRepository by lazy {
         KotobaRepository(
             contentDao = contentDatabase.contentDao(),

@@ -93,6 +93,7 @@ fun SessionScreen(
     onToggleBookmark: (String) -> Unit,
     onSpeak: (String, Boolean) -> Unit,
     onRateItem: (RecallItem, ReviewRating) -> Unit,
+    onOpenShare: () -> Unit,
     onClose: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
@@ -240,6 +241,21 @@ fun SessionScreen(
                             textAlign = TextAlign.Center
                         )
                         Spacer(Modifier.height(28.dp))
+                        FilledTonalButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenShare()
+                            },
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                        ) {
+                            Icon(KotobaIcons.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("生成今日学习海报分享")
+                        }
+                        Spacer(Modifier.height(10.dp))
                         Button(
                             onClick = onClose,
                             shape = RoundedCornerShape(50),

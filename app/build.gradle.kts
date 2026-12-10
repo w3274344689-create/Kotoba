@@ -21,8 +21,8 @@ android {
         applicationId = "com.kotoba.app"
         minSdk = 23 // Android 6.0+ (covers 99%+ Android devices)
         targetSdk = 35
-        versionCode = 101
-        versionName = "1.0.1"
+        versionCode = 120
+        versionName = "1.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

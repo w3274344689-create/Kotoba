@@ -22,6 +22,18 @@ data class VocabIndexRow(
     @ColumnInfo(name = "pos_code") val posCode: String
 )
 
+data class VocabLexiconRow(
+    @ColumnInfo(name = "stable_id") val stableId: String,
+    @ColumnInfo(name = "kanji") val kanji: String,
+    @ColumnInfo(name = "reading") val reading: String,
+    @ColumnInfo(name = "meaning_zh") val meaningZh: String,
+    @ColumnInfo(name = "meaning_en") val meaningEn: String,
+    @ColumnInfo(name = "pos_code") val posCode: String,
+    @ColumnInfo(name = "pos_label") val posLabel: String,
+    @ColumnInfo(name = "jlpt_level") val jlptLevel: Int,
+    @ColumnInfo(name = "pitch_accent") val pitchAccent: Int?
+)
+
 @Dao
 interface ContentDao {
     @Query("SELECT * FROM kana_items ORDER BY sort_order ASC")
@@ -44,6 +56,12 @@ interface ContentDao {
 
     @Query("SELECT stable_id, jlpt_level, context_code, pos_code FROM vocab_entries")
     fun observeVocabIndex(): Flow<List<VocabIndexRow>>
+
+    @Query("SELECT stable_id, kanji, reading, meaning_zh, meaning_en, pos_code, pos_label, jlpt_level, pitch_accent FROM vocab_entries")
+    suspend fun getAllVocabLexiconRows(): List<VocabLexiconRow>
+
+    @Query("SELECT * FROM vocab_entries WHERE stable_id = :id LIMIT 1")
+    suspend fun getVocabById(id: String): VocabEntity?
 
     @Query("SELECT * FROM vocab_entries WHERE stable_id IN (:ids)")
     suspend fun getVocabByIds(ids: List<String>): List<VocabEntity>

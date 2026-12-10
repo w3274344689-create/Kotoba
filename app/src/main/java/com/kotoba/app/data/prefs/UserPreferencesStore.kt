@@ -113,6 +113,13 @@ class UserPreferencesStore(context: Context) {
         return stableId in next
     }
 
+    fun addBookmarks(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val next = _bookmarks.value + ids
+        prefs.edit().putStringSet(KEY_BOOKMARKS, next.toMutableSet()).apply()
+        _bookmarks.value = next
+    }
+
     fun replaceBookmarks(ids: Set<String>) {
         prefs.edit().putStringSet(KEY_BOOKMARKS, ids.toMutableSet()).apply()
         _bookmarks.value = ids.toSet()

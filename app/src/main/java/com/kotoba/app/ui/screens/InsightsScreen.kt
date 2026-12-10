@@ -32,6 +32,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -97,7 +98,8 @@ fun InsightsScreen(
     onTestSpeak: () -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
-    onStartBookmarkSession: () -> Unit
+    onStartBookmarkSession: () -> Unit,
+    onOpenShareStreak: () -> Unit
 ) {
     val listState = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
@@ -137,6 +139,14 @@ fun InsightsScreen(
         topBar = {
             TopAppBar(
                 title = { Text("洞察与设置", style = MaterialTheme.typography.titleLarge) },
+                actions = {
+                    IconButton(onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenShareStreak()
+                    }) {
+                        Icon(KotobaIcons.Share, contentDescription = "分享打卡海报")
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = topBarColor)
             )
         }
@@ -191,19 +201,46 @@ fun InsightsScreen(
                                     )
                                 }
                             }
-                            if (bookmarkCount > 0) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Surface(
-                                    onClick = onStartBookmarkSession,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onOpenShareStreak()
+                                    },
                                     shape = RoundedCornerShape(50),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                    contentColor = MaterialTheme.colorScheme.primary
+                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.18f),
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
                                 ) {
-                                    Text(
-                                        text = "练生词",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(KotobaIcons.Share, contentDescription = null, modifier = Modifier.size(13.dp))
+                                        Text(
+                                            text = "晒打卡",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                                if (bookmarkCount > 0) {
+                                    Surface(
+                                        onClick = onStartBookmarkSession,
+                                        shape = RoundedCornerShape(50),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                        contentColor = MaterialTheme.colorScheme.primary
+                                    ) {
+                                        Text(
+                                            text = "练生词",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -610,7 +647,7 @@ fun InsightsScreen(
                             .padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text("关于言叶 v1.0.1", style = MaterialTheme.typography.titleMedium)
+                        Text("关于言叶 v1.2.0", style = MaterialTheme.typography.titleMedium)
                         Text(
                             "• 内置只读内容库 (kotoba_content_v4.db，104 假名 + 8,154 词全量 N5–N1 精补词库) 与用户 FSRS 进度库物理分离。\n" +
                                 "• 支持 120Hz 高刷物理阻尼滚动、生词本专项回炉、30 天打卡热力图与 JSON 本地备份。\n" +
@@ -651,7 +688,7 @@ private fun StabilityBarRow(label: String, valueLabel: String, fraction: Float) 
     }
 }
 
-private fun computeHeatmapStats(
+internal fun computeHeatmapStats(
     logs: List<ReviewLogEntity>,
     days: Int = 30
 ): Triple<List<Int>, Int, Int> {

@@ -55,6 +55,7 @@ import com.kotoba.app.data.prefs.UserPreferencesStore
 import com.kotoba.app.data.repository.KotobaRepository
 import com.kotoba.app.domain.audio.AudioPlayer
 import com.kotoba.app.domain.audio.TtsStatus
+import com.kotoba.app.domain.lyrics.LyricsStore
 import com.kotoba.app.domain.recall.RecallItem
 import com.kotoba.app.ui.components.KotobaIcons
 import com.kotoba.app.ui.screens.GroupsScreen
@@ -62,8 +63,12 @@ import com.kotoba.app.ui.screens.InsightsScreen
 import com.kotoba.app.ui.screens.JlptStageProgress
 import com.kotoba.app.ui.screens.PathScreen
 import com.kotoba.app.ui.screens.SessionScreen
+import com.kotoba.app.ui.screens.ShareScreen
 import com.kotoba.app.ui.screens.TodayScreen
 import com.kotoba.app.ui.screens.TodaySummary
+import com.kotoba.app.ui.screens.computeHeatmapStats
+import com.kotoba.app.ui.share.ShareStatsData
+import com.kotoba.app.ui.share.ShareTemplate
 import com.kotoba.app.ui.theme.KotobaMotion
 import com.kotoba.app.ui.theme.KotobaTheme
 import com.kotoba.app.ui.theme.KotobaThemeSeed
@@ -93,6 +98,7 @@ private enum class KotobaTab(val label: String) {
 fun KotobaApp(
     repository: KotobaRepository,
     preferencesStore: UserPreferencesStore,
+    lyricsStore: LyricsStore,
     audioPlayer: AudioPlayer,
     darkTheme: Boolean
 ) {
@@ -174,6 +180,7 @@ fun KotobaApp(
 
     var selectedGroup by remember { mutableStateOf<StudyGroupEntity?>(null) }
     var activeSessionItems by remember { mutableStateOf<List<RecallItem>?>(null) }
+    var shareModalTemplate by remember { mutableStateOf<ShareTemplate?>(null) }
     var wordOfTheDay by remember { mutableStateOf<VocabEntity?>(null) }
     var wotdOffset by remember { mutableIntStateOf(0) }
 
@@ -302,17 +309,24 @@ fun KotobaApp(
         }
     }
 
-    // Predictive Back handling for Session modal & returning to Home tab smoothly
-    BackHandler(enabled = activeSessionItems != null) {
+    val (dailyBuckets30d, streakDays, total30dReviews) = remember(recentLogs) {
+        computeHeatmapStats(recentLogs, days = 30)
+    }
+
+    // Predictive Back handling for Share / Session modals & returning to Home tab smoothly
+    BackHandler(enabled = shareModalTemplate != null) {
+        shareModalTemplate = null
+    }
+    BackHandler(enabled = shareModalTemplate == null && activeSessionItems != null) {
         audioPlayer.stop()
         activeSessionItems = null
     }
-    BackHandler(enabled = activeSessionItems == null && selectedGroup == null && pagerState.currentPage != 0) {
+    BackHandler(enabled = shareModalTemplate == null && activeSessionItems == null && selectedGroup == null && pagerState.currentPage != 0) {
         navigateToTab(KotobaTab.TODAY)
     }
 
     // Deferred draw-phase state for background depth scale & scrim (ZERO recomposition during animation)
-    val isSessionOpen = activeSessionItems != null
+    val isSessionOpen = activeSessionItems != null || shareModalTemplate != null
     val backgroundScaleState = animateFloatAsState(
         targetValue = if (isSessionOpen) 0.96f else 1f,
         animationSpec = tween(durationMillis = 250, easing = KotobaMotion.EmphasizedDecelerate),
@@ -367,6 +381,7 @@ fun KotobaApp(
                                             val next = all[(all.indexOf(settings.themeSeed) + 1) % all.size]
                                             preferencesStore.updateThemeSeed(next)
                                         },
+                                        onOpenShare = { shareModalTemplate = ShareTemplate.DAILY },
                                         onRefreshWordOfDay = { wotdOffset += 1 },
                                         onToggleBookmark = { id ->
                                             val added = preferencesStore.toggleBookmark(id)
@@ -420,6 +435,7 @@ fun KotobaApp(
 
                                     KotobaTab.GROUPS -> GroupsScreen(
                                         repository = repository,
+                                        lyricsStore = lyricsStore,
                                         contextGroups = contextGroups,
                                         posGroups = posGroups,
                                         totalVocabCount = totalVocabCount,
@@ -433,6 +449,7 @@ fun KotobaApp(
                                         selectedGroup = selectedGroup,
                                         onSelectGroup = { selectedGroup = it },
                                         onToggleBookmark = { id -> preferencesStore.toggleBookmark(id) },
+                                        onBatchBookmark = { ids -> preferencesStore.addBookmarks(ids) },
                                         onSpeak = ::speakJapaneseWithGuidance,
                                         onStartGroupSession = { dimension, groupCode ->
                                             scope.launch {
@@ -444,7 +461,22 @@ fun KotobaApp(
                                                 activeSessionItems = repository.buildJlptLevelSession(level, settings.dailyNewLimit)
                                             }
                                         },
-                                        onStartBookmarkSession = ::startBookmarkSession
+                                        onStartBookmarkSession = ::startBookmarkSession,
+                                        onStartSongVocabSession = { vocabIds ->
+                                            scope.launch {
+                                                val items = repository.buildVocabIdsSession(vocabIds, maxItems = 25)
+                                                if (items.isEmpty()) {
+                                                    snackbarHostState.showSnackbar("本首歌未匹配到可复习词汇")
+                                                } else {
+                                                    activeSessionItems = items
+                                                }
+                                            }
+                                        },
+                                        onShowMessage = { msg ->
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
+                                            }
+                                        }
                                     )
 
                                     KotobaTab.INSIGHTS -> InsightsScreen(
@@ -480,7 +512,8 @@ fun KotobaApp(
                                         onImportBackup = {
                                             importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                                         },
-                                        onStartBookmarkSession = ::startBookmarkSession
+                                        onStartBookmarkSession = ::startBookmarkSession,
+                                        onOpenShareStreak = { shareModalTemplate = ShareTemplate.STREAK }
                                     )
                                 }
                             }
@@ -578,10 +611,64 @@ fun KotobaApp(
                             onRateItem = { item, rating ->
                                 scope.launch { repository.recordReview(item, rating, settings.targetRetention) }
                             },
+                            onOpenShare = {
+                                audioPlayer.stop()
+                                activeSessionItems = null
+                                shareModalTemplate = ShareTemplate.DAILY
+                            },
                             onClose = {
                                 audioPlayer.stop()
                                 activeSessionItems = null
                             }
+                        )
+                    }
+                }
+
+                // Material 3 Full-Screen Rise-Up Share Poster Studio
+                AnimatedVisibility(
+                    visible = shareModalTemplate != null,
+                    enter = KotobaMotion.sessionEnter,
+                    exit = KotobaMotion.sessionExit
+                ) {
+                    shareModalTemplate?.let { tpl ->
+                        val shareStats = remember(
+                            todayReviews,
+                            streakDays,
+                            total30dReviews,
+                            dailyBuckets30d,
+                            masteredVocab,
+                            totalVocabCount,
+                            masteredKana,
+                            allKana.size,
+                            settings.studyGoal,
+                            settings.targetRetention,
+                            jlptStages,
+                            wordOfTheDay
+                        ) {
+                            ShareStatsData(
+                                todayReviews = todayReviews,
+                                streakDays = streakDays,
+                                total30dReviews = total30dReviews,
+                                dailyBuckets30d = dailyBuckets30d,
+                                masteredVocab = masteredVocab,
+                                totalVocab = totalVocabCount,
+                                masteredKana = masteredKana,
+                                totalKana = allKana.size,
+                                studyGoalLabel = settings.studyGoal.label,
+                                targetRetention = settings.targetRetention,
+                                jlptStages = jlptStages,
+                                wordOfTheDay = wordOfTheDay
+                            )
+                        }
+                        ShareScreen(
+                            stats = shareStats,
+                            initialTemplate = tpl,
+                            onShowMessage = { msg ->
+                                scope.launch {
+                                    snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
+                                }
+                            },
+                            onClose = { shareModalTemplate = null }
                         )
                     }
                 }

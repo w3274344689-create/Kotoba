@@ -66,10 +66,13 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kotoba.app.data.content.StudyGroupEntity
 import com.kotoba.app.data.content.VocabEntity
 import com.kotoba.app.data.progress.FsrsCardEntity
 import com.kotoba.app.data.repository.KotobaRepository
+import com.kotoba.app.domain.lyrics.LyricsStore
+import com.kotoba.app.domain.lyrics.SavedSong
 import com.kotoba.app.ui.components.KotobaIcons
 import com.kotoba.app.ui.components.PitchAccentText
 import com.kotoba.app.ui.theme.KotobaMotion
@@ -91,6 +94,8 @@ private enum class MasteryFilter(val label: String) {
 private sealed interface GroupsViewState {
     val depth: Int
     data class Grid(val dimension: String) : GroupsViewState { override val depth: Int = 0 }
+    data class LyricsLibrary(val count: Int) : GroupsViewState { override val depth: Int = 1 }
+    data class LyricsSong(val songId: String) : GroupsViewState { override val depth: Int = 2 }
     data class Bookmarks(val words: List<VocabEntity>) : GroupsViewState { override val depth: Int = 1 }
     data class Search(val query: String, val words: List<VocabEntity>) : GroupsViewState { override val depth: Int = 1 }
     data class Jlpt(val level: Int, val words: List<VocabEntity>) : GroupsViewState { override val depth: Int = 1 }
@@ -101,6 +106,7 @@ private sealed interface GroupsViewState {
 @Composable
 fun GroupsScreen(
     repository: KotobaRepository,
+    lyricsStore: LyricsStore,
     contextGroups: List<StudyGroupEntity>,
     posGroups: List<StudyGroupEntity>,
     totalVocabCount: Int,
@@ -114,28 +120,41 @@ fun GroupsScreen(
     selectedGroup: StudyGroupEntity?,
     onSelectGroup: (StudyGroupEntity?) -> Unit,
     onToggleBookmark: (String) -> Unit,
+    onBatchBookmark: (List<String>) -> Unit,
     onSpeak: (String, Boolean) -> Unit,
     onStartGroupSession: (dimension: String, groupCode: String) -> Unit,
     onStartJlptSession: (jlptLevel: Int) -> Unit,
-    onStartBookmarkSession: () -> Unit
+    onStartBookmarkSession: () -> Unit,
+    onStartSongVocabSession: (List<String>) -> Unit,
+    onShowMessage: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val savedSongs by lyricsStore.songs.collectAsStateWithLifecycle()
 
     var dimension by remember { mutableStateOf("CONTEXT") }
     var selectedJlpt by remember { mutableStateOf<Int?>(null) }
     var showBookmarks by remember { mutableStateOf(false) }
+    var showLyrics by remember { mutableStateOf(false) }
+    var activeSongId by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var detailVocab by remember { mutableStateOf<VocabEntity?>(null) }
+
+    val activeSong = remember(savedSongs, activeSongId) {
+        activeSongId?.let { id -> savedSongs.firstOrNull { it.id == id } }
+    }
 
     // Preloaded view state so Shared-Axis X animates directly with real content (ZERO spinner blink!)
     var viewState by remember { mutableStateOf<GroupsViewState>(GroupsViewState.Grid("CONTEXT")) }
 
     LaunchedEffect(selectedGroup) {
         if (selectedGroup != null) {
+            activeSongId = null
+            showLyrics = false
             val words = repository.getVocabForGroup(selectedGroup.dimension, selectedGroup.groupCode)
             viewState = GroupsViewState.GroupDetail(selectedGroup, words)
         } else if (viewState is GroupsViewState.GroupDetail) {
             viewState = when {
+                showLyrics -> GroupsViewState.LyricsLibrary(savedSongs.size)
                 showBookmarks -> GroupsViewState.Bookmarks(repository.getBookmarkedVocab(bookmarkedIds))
                 selectedJlpt != null -> {
                     val lvl = selectedJlpt!!
@@ -149,19 +168,36 @@ fun GroupsScreen(
 
     // Keep Bookmarks view live when user stars/unstars inside it
     LaunchedEffect(showBookmarks, bookmarkedIds) {
-        if (selectedGroup == null && showBookmarks) {
+        if (selectedGroup == null && activeSongId == null && showBookmarks) {
             viewState = GroupsViewState.Bookmarks(repository.getBookmarkedVocab(bookmarkedIds))
+        }
+    }
+
+    // Keep Lyrics views live when songs are added/deleted/opened
+    LaunchedEffect(showLyrics, activeSongId, savedSongs.size) {
+        if (selectedGroup != null) return@LaunchedEffect
+        val songId = activeSongId
+        if (songId != null && savedSongs.any { it.id == songId }) {
+            viewState = GroupsViewState.LyricsSong(songId)
+        } else if (songId != null) {
+            activeSongId = null
+            viewState = GroupsViewState.LyricsLibrary(savedSongs.size)
+        } else if (showLyrics) {
+            viewState = GroupsViewState.LyricsLibrary(savedSongs.size)
         }
     }
 
     // 180ms Debounced offline search to prevent per-keystroke SQLite churn
     LaunchedEffect(searchQuery) {
-        if (selectedGroup != null) return@LaunchedEffect
+        if (selectedGroup != null || activeSongId != null) return@LaunchedEffect
         if (searchQuery.isNotBlank()) {
             delay(180)
             showBookmarks = false
+            showLyrics = false
             val hits = repository.searchVocab(searchQuery)
             viewState = GroupsViewState.Search(searchQuery, hits)
+        } else if (showLyrics) {
+            viewState = GroupsViewState.LyricsLibrary(savedSongs.size)
         } else if (showBookmarks) {
             viewState = GroupsViewState.Bookmarks(repository.getBookmarkedVocab(bookmarkedIds))
         } else if (selectedJlpt != null) {
@@ -173,10 +209,17 @@ fun GroupsScreen(
     }
 
     // Predictive Back inside GroupsScreen
-    BackHandler(enabled = selectedGroup != null || selectedJlpt != null || showBookmarks || searchQuery.isNotBlank()) {
+    BackHandler(
+        enabled = selectedGroup != null || activeSongId != null || showLyrics || selectedJlpt != null || showBookmarks || searchQuery.isNotBlank()
+    ) {
         when {
+            activeSongId != null -> activeSongId = null
             selectedGroup != null -> onSelectGroup(null)
             searchQuery.isNotBlank() -> searchQuery = ""
+            showLyrics -> {
+                showLyrics = false
+                viewState = GroupsViewState.Grid(dimension)
+            }
             showBookmarks -> {
                 showBookmarks = false
                 viewState = GroupsViewState.Grid(dimension)
@@ -194,8 +237,14 @@ fun GroupsScreen(
         topBar = {
             TopAppBar(
                 title = {
+                    val topTitle = when {
+                        activeSong != null -> activeSong.title
+                        selectedGroup != null -> selectedGroup.title
+                        showLyrics && searchQuery.isBlank() -> "歌词学日语"
+                        else -> "词库（$totalVocabCount 词）"
+                    }
                     AnimatedContent(
-                        targetState = selectedGroup?.title ?: "词库（$totalVocabCount 词）",
+                        targetState = topTitle,
                         transitionSpec = {
                             (fadeIn(tween(200)) + slideInVertically(tween(220)) { it / 4 }) togetherWith
                                 (fadeOut(tween(120)) + slideOutVertically(tween(160)) { -it / 4 })
@@ -211,7 +260,11 @@ fun GroupsScreen(
                     }
                 },
                 navigationIcon = {
-                    if (selectedGroup != null) {
+                    if (activeSong != null) {
+                        IconButton(onClick = { activeSongId = null }) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回歌词本")
+                        }
+                    } else if (selectedGroup != null) {
                         IconButton(onClick = { onSelectGroup(null) }) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
                         }
@@ -228,7 +281,7 @@ fun GroupsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            if (selectedGroup == null) {
+            if (selectedGroup == null && activeSong == null) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -265,12 +318,35 @@ fun GroupsScreen(
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        item(key = "lyrics_chip") {
+                            FilterChip(
+                                selected = showLyrics && searchQuery.isBlank(),
+                                onClick = {
+                                    searchQuery = ""
+                                    selectedJlpt = null
+                                    showBookmarks = false
+                                    showLyrics = !showLyrics
+                                    if (!showLyrics) {
+                                        viewState = GroupsViewState.Grid(dimension)
+                                    }
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        KotobaIcons.MusicNote,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = { Text("歌词学日语", maxLines = 1, softWrap = false) }
+                            )
+                        }
                         item(key = "bookmarks_chip") {
                             FilterChip(
                                 selected = showBookmarks && searchQuery.isBlank(),
                                 onClick = {
                                     searchQuery = ""
                                     selectedJlpt = null
+                                    showLyrics = false
                                     showBookmarks = !showBookmarks
                                     if (!showBookmarks) {
                                         viewState = GroupsViewState.Grid(dimension)
@@ -288,9 +364,10 @@ fun GroupsScreen(
                         }
                         items(levels, key = { it.first ?: -1 }) { (lvl, label) ->
                             FilterChip(
-                                selected = !showBookmarks && selectedJlpt == lvl && searchQuery.isBlank(),
+                                selected = !showLyrics && !showBookmarks && selectedJlpt == lvl && searchQuery.isBlank(),
                                 onClick = {
                                     searchQuery = ""
+                                    showLyrics = false
                                     showBookmarks = false
                                     selectedJlpt = lvl
                                     scope.launch {
@@ -328,6 +405,32 @@ fun GroupsScreen(
                 label = "groupsSharedAxisX"
             ) { state ->
                 when (state) {
+                    is GroupsViewState.LyricsLibrary -> LyricsLibraryView(
+                        songs = savedSongs,
+                        lyricsStore = lyricsStore,
+                        onOpenSong = { song -> activeSongId = song.id },
+                        onShowMessage = onShowMessage
+                    )
+
+                    is GroupsViewState.LyricsSong -> {
+                        val songObj = savedSongs.firstOrNull { it.id == state.songId }
+                        if (songObj != null) {
+                            LyricsSongStudyView(
+                                song = songObj,
+                                repository = repository,
+                                lyricsStore = lyricsStore,
+                                fsrsMap = fsrsMap,
+                                bookmarkedIds = bookmarkedIds,
+                                onToggleBookmark = onToggleBookmark,
+                                onBatchBookmark = onBatchBookmark,
+                                onSpeak = onSpeak,
+                                onInspectVocab = { detailVocab = it },
+                                onStartSongVocabSession = onStartSongVocabSession,
+                                onShowMessage = onShowMessage
+                            )
+                        }
+                    }
+
                     is GroupsViewState.GroupDetail -> VocabWordLazyList(
                         headerTitle = state.group.subtitle,
                         ctaLabel = "对本组发起主动回忆训练（${state.words.size} 词）",
@@ -703,7 +806,7 @@ private fun VocabWordLazyList(
 }
 
 @Composable
-private fun VocabListCard(
+internal fun VocabListCard(
     vocab: VocabEntity,
     mastered: Boolean,
     starred: Boolean,

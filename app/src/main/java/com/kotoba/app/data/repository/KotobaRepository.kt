@@ -19,6 +19,8 @@ import com.kotoba.app.domain.fsrs.FsrsCard
 import com.kotoba.app.domain.fsrs.FsrsScheduler
 import com.kotoba.app.domain.fsrs.ReviewRating
 import com.kotoba.app.domain.fsrs.SchedulingOption
+import com.kotoba.app.domain.lyrics.LyricsAnalyzer
+import com.kotoba.app.domain.lyrics.VocabLexiconLite
 import com.kotoba.app.domain.recall.ActiveRecallEngine
 import com.kotoba.app.domain.recall.RecallItem
 import com.kotoba.app.domain.recall.RecallMode
@@ -157,6 +159,46 @@ class KotobaRepository(
         }
 
         queue
+    }
+
+    private var cachedLyricsAnalyzer: LyricsAnalyzer? = null
+
+    suspend fun getLyricsAnalyzer(): LyricsAnalyzer = withContext(Dispatchers.Default) {
+        cachedLyricsAnalyzer?.let { return@withContext it }
+        val rows = withContext(Dispatchers.IO) { contentDao.getAllVocabLexiconRows() }
+        val lite = rows.map {
+            VocabLexiconLite(
+                stableId = it.stableId,
+                kanji = it.kanji,
+                reading = it.reading,
+                meaningZh = it.meaningZh,
+                meaningEn = it.meaningEn,
+                posCode = it.posCode,
+                posLabel = it.posLabel,
+                jlptLevel = it.jlptLevel,
+                pitchAccent = it.pitchAccent
+            )
+        }
+        LyricsAnalyzer(lite).also { cachedLyricsAnalyzer = it }
+    }
+
+    suspend fun getVocabById(stableId: String): VocabEntity? =
+        withContext(Dispatchers.IO) { contentDao.getVocabById(stableId) }
+
+    suspend fun getVocabByIds(ids: List<String>): List<VocabEntity> =
+        withContext(Dispatchers.IO) {
+            if (ids.isEmpty()) emptyList() else contentDao.getVocabByIds(ids)
+        }
+
+    suspend fun buildVocabIdsSession(
+        vocabIds: List<String>,
+        maxItems: Int = 20
+    ): List<RecallItem> = withContext(Dispatchers.IO) {
+        if (vocabIds.isEmpty()) return@withContext emptyList()
+        val statesMap = progressDao.getAllStates().associateBy { it.cardId }
+        val pool = contentDao.getVocabByIds(vocabIds)
+            .sortedBy { statesMap[it.stableId]?.stability ?: -1.0 }
+        buildVocabSessionFromPool(pool, statesMap, maxItems)
     }
 
     suspend fun buildBookmarkSession(

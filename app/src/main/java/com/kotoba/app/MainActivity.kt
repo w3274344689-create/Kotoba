@@ -50,6 +50,7 @@ class MainActivity : ComponentActivity() {
             KotobaApp(
                 repository = app.repository,
                 preferencesStore = app.preferencesStore,
+                lyricsStore = app.lyricsStore,
                 audioPlayer = audioPlayer,
                 darkTheme = darkTheme
             )

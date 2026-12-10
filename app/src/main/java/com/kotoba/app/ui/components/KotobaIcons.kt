@@ -347,6 +347,112 @@ object KotobaIcons {
         }
     }
 
+    val Share: ImageVector by lazy {
+        icon("Share") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(18f, 16.08f)
+                curveTo(17.24f, 16.08f, 16.56f, 16.38f, 16.04f, 16.85f)
+                lineTo(8.91f, 12.7f)
+                curveTo(8.96f, 12.47f, 9f, 12.24f, 9f, 12f)
+                reflectiveCurveTo(8.96f, 11.53f, 8.91f, 11.3f)
+                lineTo(15.96f, 7.19f)
+                curveTo(16.5f, 7.69f, 17.21f, 8f, 18f, 8f)
+                curveTo(19.66f, 8f, 21f, 6.66f, 21f, 5f)
+                reflectiveCurveTo(19.66f, 2f, 18f, 2f)
+                reflectiveCurveTo(15f, 3.34f, 15f, 5f)
+                curveTo(15f, 5.24f, 15.04f, 5.47f, 15.09f, 5.7f)
+                lineTo(8.04f, 9.81f)
+                curveTo(7.5f, 9.31f, 6.79f, 9f, 6f, 9f)
+                curveTo(4.34f, 9f, 3f, 10.34f, 3f, 12f)
+                reflectiveCurveTo(4.34f, 15f, 6f, 15f)
+                curveTo(6.79f, 15f, 7.5f, 14.69f, 8.04f, 14.19f)
+                lineTo(15.16f, 18.35f)
+                curveTo(15.11f, 18.56f, 15.08f, 18.78f, 15.08f, 19f)
+                curveTo(15.08f, 20.61f, 16.39f, 21.92f, 18f, 21.92f)
+                reflectiveCurveTo(20.92f, 20.61f, 20.92f, 19f)
+                reflectiveCurveTo(19.61f, 16.08f, 18f, 16.08f)
+                close()
+            }
+        }
+    }
+
+    val Copy: ImageVector by lazy {
+        icon("Copy") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(16f, 1f)
+                horizontalLineTo(4f)
+                curveTo(2.9f, 1f, 2f, 1.9f, 2f, 3f)
+                verticalLineTo(17f)
+                horizontalLineTo(4f)
+                verticalLineTo(3f)
+                horizontalLineTo(16f)
+                verticalLineTo(1f)
+                close()
+                moveTo(19f, 5f)
+                horizontalLineTo(8f)
+                curveTo(6.9f, 5f, 6f, 5.9f, 6f, 7f)
+                verticalLineTo(21f)
+                curveTo(6f, 22.1f, 6.9f, 23f, 8f, 23f)
+                horizontalLineTo(19f)
+                curveTo(20.1f, 23f, 21f, 22.1f, 21f, 21f)
+                verticalLineTo(7f)
+                curveTo(21f, 5.9f, 20.1f, 5f, 19f, 5f)
+                close()
+                moveTo(19f, 21f)
+                horizontalLineTo(8f)
+                verticalLineTo(7f)
+                horizontalLineTo(19f)
+                verticalLineTo(21f)
+                close()
+            }
+        }
+    }
+
+    val MusicNote: ImageVector by lazy {
+        icon("MusicNote") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(12f, 3f)
+                verticalLineTo(13.55f)
+                curveTo(11.41f, 13.21f, 10.73f, 13f, 10f, 13f)
+                curveTo(7.79f, 13f, 6f, 14.79f, 6f, 17f)
+                reflectiveCurveTo(7.79f, 21f, 10f, 21f)
+                reflectiveCurveTo(14f, 19.21f, 14f, 17f)
+                verticalLineTo(7f)
+                horizontalLineTo(18f)
+                verticalLineTo(3f)
+                horizontalLineTo(12f)
+                close()
+            }
+        }
+    }
+
+    val Pause: ImageVector by lazy {
+        icon("Pause") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(6f, 19f); horizontalLineTo(10f); verticalLineTo(5f); horizontalLineTo(6f); close()
+                moveTo(14f, 5f); verticalLineTo(19f); horizontalLineTo(18f); verticalLineTo(5f); close()
+            }
+        }
+    }
+
+    val RepeatOne: ImageVector by lazy {
+        icon("RepeatOne") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(7f, 7f); horizontalLineTo(17f); verticalLineTo(10f); lineTo(21f, 6f); lineTo(17f, 2f); verticalLineTo(5f); horizontalLineTo(5f); verticalLineTo(11f); horizontalLineTo(7f); close()
+                moveTo(17f, 17f); horizontalLineTo(7f); verticalLineTo(14f); lineTo(3f, 18f); lineTo(7f, 22f); verticalLineTo(19f); horizontalLineTo(19f); verticalLineTo(13f); horizontalLineTo(17f); close()
+                moveTo(13f, 15f); verticalLineTo(9f); horizontalLineTo(12f); lineTo(10f, 10f); verticalLineTo(11f); horizontalLineTo(11.5f); verticalLineTo(15f); close()
+            }
+        }
+    }
+
+    val Add: ImageVector by lazy {
+        icon("Add") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(19f, 13f); horizontalLineTo(13f); verticalLineTo(19f); horizontalLineTo(11f); verticalLineTo(13f); horizontalLineTo(5f); verticalLineTo(11f); horizontalLineTo(11f); verticalLineTo(5f); horizontalLineTo(13f); verticalLineTo(11f); horizontalLineTo(19f); close()
+            }
+        }
+    }
+
     private inline fun icon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector {
         return ImageVector.Builder(
             name = name,

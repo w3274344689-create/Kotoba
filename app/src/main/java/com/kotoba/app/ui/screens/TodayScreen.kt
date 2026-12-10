@@ -98,6 +98,7 @@ fun TodayScreen(
     bookmarkedIds: Set<String>,
     featuredGroups: List<StudyGroupEntity>,
     onCycleTheme: () -> Unit,
+    onOpenShare: () -> Unit,
     onRefreshWordOfDay: () -> Unit,
     onToggleBookmark: (String) -> Unit,
     onSpeak: (String, Boolean) -> Unit,
@@ -199,16 +200,20 @@ fun TodayScreen(
                         }
                     }
 
-                    // Streak / Reviewed Pill
+                    // Streak / Reviewed Pill -> Tap to open Share Study Poster!
                     Surface(
-                        shape = RoundedCornerShape(50),
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenShare()
+                        },
+                        shape = PillShape,
                         color = MaterialTheme.colorScheme.tertiaryContainer,
                         contentColor = MaterialTheme.colorScheme.onTertiaryContainer
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(KotobaIcons.Sparkle, contentDescription = null, modifier = Modifier.size(14.dp))
                             Text(
@@ -216,6 +221,11 @@ fun TodayScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1
+                            )
+                            Icon(
+                                KotobaIcons.Share,
+                                contentDescription = "分享今日战报",
+                                modifier = Modifier.size(13.dp)
                             )
                         }
                     }
