@@ -15,7 +15,7 @@ import androidx.room.RoomDatabase
         ReviewLogEntity::class
     ],
     version = 1,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class UserProgressDatabase : RoomDatabase() {
     abstract fun progressDao(): ProgressDao

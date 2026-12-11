@@ -1,6 +1,23 @@
 # 言叶 · Kotoba (`v1.2.0`)
 
-一款极致轻量、**离线优先**、遵循 **Material You** 和纸美学的 Android 日语五十音、JLPT N5–N1 主动回忆背词与歌词学习应用。
+[![GitHub Release](https://img.shields.io/github/v/release/w3274344689-create/Kotoba?style=flat-square&color=1C6A64&label=Release)](https://github.com/w3274344689-create/Kotoba/releases/latest)
+[![Android CI](https://img.shields.io/github/actions/workflow/status/w3274344689-create/Kotoba/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/w3274344689-create/Kotoba/actions/workflows/ci.yml)
+[![Android](https://img.shields.io/badge/Android-6.0%2B%20(API%2023--35)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/w3274344689-create/Kotoba/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
+
+一款极致轻量（约 **2.87 MB**）、**离线优先**、遵循 **Material You** 和纸美学的 Android 日语五十音、JLPT N5–N1 主动回忆背词与歌词学习应用。
+
+> **立即下载正式版 APK**：前往 [**GitHub Releases 最新版本页**](https://github.com/w3274344689-create/Kotoba/releases/latest) 下载 `Kotoba-v*.apk`，直接安装即可在 Android 6.0+ 手机、折叠屏与平板上使用（升级覆盖安装自动保留全部 FSRS 记忆曲线）。
+
+---
+
+## 界面预览
+
+> 将实机截图放入仓库 `docs/screenshots/` 目录后即可自动展示。
+
+| 首页与主动回忆背词 | 歌词注音与同步跟唱 | 日系藏书票分享海报 | 洞察与 30 天热力图 |
+| :---: | :---: | :---: | :---: |
+| ![背词页预览](docs/screenshots/home_recall.jpg) | ![歌词跟唱页预览](docs/screenshots/lyrics_study.jpg) | ![藏书票海报预览](docs/screenshots/share_poster.jpg) | ![洞察热力图预览](docs/screenshots/insights_heatmap.jpg) |
 
 ---
 
@@ -18,14 +35,28 @@
   - 自选备考起点（`50音起 / N5 / N4 / N3 / N2 / N1`）、每日队列容量（5–40 词）与目标留存率（82%–96%）。
   - 复习流支持**「重来」错词局内回炉**、一键星标加入**生词本**并随时发起专项训练。
 - **日系藏书票分享战报海报**
-  - 提供「今日战报 / 连续打卡 / 进阶里程」3 套模板 × 5 套艺术风格（和纸墨竹 / 金箔墨黑 / 深竹墨韵 / 绯樱和纸 / 蓝染夜色），实时渲染 `1080×1440` 高清海报（含和纸肌理、竖排日文题词、朱砂方印、30 天热力图与声调核），支持零权限保存相册与一键分享。
+  - 提供「今日战报 / 连续打卡 / 进阶里程」3 套模板 × 5 套艺术风格（和纸墨竹 / 金箔墨黑 / 深竹墨韵 / 绯樱和纸 / 蓝染夜色），纯本地 Canvas 实时渲染 `1080×1440` 高清海报（含和纸肌理、竖排日文题词、朱砂方印、30 天热力图与声调核），支持零权限保存相册与一键分享。
 - **洞察可视化与本地无权限备份**
   - 30 天学习打卡热力图、连续学习天数（Streak）、JLPT 分级掌握进度条与 FSRS 稳定性分布。
   - 基于 Android SAF 文件选择器的 **JSON 进度导入/导出**（无需存储权限），换机不丢记忆曲线。
-- **纯净零后台、零自启 + 120Hz 原生流畅 + 双模日语发声**
-  - **0 个自启/唤醒锁/定位权限**、最终合并清单 **0 个 `<service>`、0 个 `<receiver>`**；退后台自动解绑远程 TTS 服务、暂停歌词播放器、挂起数据流并释放 SQLite 缓存内存。
-  - 自动探测本机全部离线日语 TTS 引擎，缺少本地日语包时按需通过国内直连 HTTPS 拉取标准东京日语发音并缓存到本地（听过一次即离线可播）。
-  - 自动解锁 120Hz/144Hz 原生高刷；安装包仅 **~2.9 MB**，适配 Android 6.0+（API 23–35）。
+- **纯净零后台 + 120Hz 原生流畅**
+  - 最终合并清单 **0 个 `<service>`、0 个 `<receiver>`**；退后台自动解绑远程 TTS 服务、暂停歌词播放器、挂起生命周期数据流并释放 SQLite 缓存内存。
+  - 自动解锁 120Hz/144Hz 原生高刷，支持 Android 6.0+（API 23–35）。
+
+---
+
+## 联网与隐私说明
+
+**言叶**的核心定位是 **「离线优先（Offline-First）」**：词库检索、五十音描红、FSRS-5 排期、主动回忆复习、歌词振假名与活用解析、本地音频跟唱、海报渲染与 JSON 备份**全部 100% 离线运行**。
+
+应用在 `AndroidManifest.xml` 中仅声明了按需使用的 `INTERNET` 权限（且强制 `android:usesCleartextTraffic="false"` 禁用明文 HTTP），**不包含任何账号系统、埋点统计、广告 SDK、崩溃上报或后台静默联网**。经代码审计，应用内仅在以下 **2 个用户主动触发的可选兜底场景**发起 HTTPS 请求：
+
+| 场景 | 代码位置 | 触发条件 | 调用接口 / 服务类型 | 发送内容 | 离线持久化与断网/失效降级 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **在线日语发音兜底** | `AndroidTtsAudioPlayer.kt` | 仅当本机所有已安装系统 TTS 引擎均不支持日语，且用户播放**本地尚未缓存**的日语发音时触发（若本机有离线日语 TTS 则**永不联网**） | 按优先级依次尝试 3 个公开 HTTPS 语音源：<br>1. 有道词典日语语音（`dict.youdao.com/dictvoice`）<br>2. 百度翻译日语 TTS（`fanyi.baidu.com/gettts`）<br>3. Google Translate TTS（`translate.googleapis.com/translate_tts`） | 仅发送待朗读的日语文本，不附带设备信息或学习记录 | 成功拉取的 MP3 自动缓存至本地私有缓存（`kotoba_audio_cache/`，上限 35 MB LRU 自动清理，听过一次即可断网播放；洞察页可随时清缓存）。单源超时（5s/7s）或失败自动切下一源；全部不可用或断网时静默不崩溃并弹出轻提示，可随时在系统安装离线日语语音引擎替代。 |
+| **歌词一键补全中文译文** | `LyricsTranslator.kt` | 仅当用户在「歌词学日语」中导入了纯日文歌词，并**主动点击「一键翻译」按钮**时按批（每批最多 12 行）触发 | HTTPS POST 请求有道移动版网页翻译接口（`m.youdao.com/translate`，`JA2ZH_CN`） | 仅发送当前歌曲缺失译文的日文歌词行，不附带歌名或设备标识 | 翻译完成后立即将双语内容写回本地私有歌单文件（`kotoba_lyrics_songs.json`），后续查阅完全离线。若断网、超时（6s/9s）或上游页面结构变更导致失败，保留原日文歌词不覆盖并弹出轻提示；用户也可随时直接粘贴双语 `.lrc` / 文本歌词，不影响离线注音、查词、挖空与 FSRS 复习。 |
+
+> 说明：仓库中的 `scripts/enrich_with_deepseek.py` 仅为开发构建期离线词库补全脚本，**不会**被打包进 Android APK，App 运行期不调用任何大模型 API。
 
 ---
 
@@ -34,25 +65,30 @@
 - **UI**：Kotlin + Jetpack Compose + Material 3（自适应手机 / 折叠屏 / 平板）
 - **双库隔离架构**：
   - `ContentDatabase`（只读预置 `kotoba_content_v4.db`，Room v4）
-  - `UserProgressDatabase`（独立读写 `kotoba_user_progress.db`，升级词库永不覆盖 FSRS 进度）
+  - `UserProgressDatabase`（独立读写 `kotoba_user_progress.db`，Room v1，已开启 Schema 导出至 `app/schemas/`，升级词库永不覆盖 FSRS 进度）
 - **离线词库 ETL 管线**：
   - `scripts/build_base_lexicon_v4.py`：下载并整合 `open-anki-jlpt-decks`（Tanos）+ `Kanjium` 声调核 + `fugashi (unidic-lite)` 自动词性/活用分析。
   - `scripts/enrich_with_deepseek.py`：基于 `DEEPSEEK_API_KEY` 环境变量的异步并发精补脚本（支持断点续传、严格挖空校验与失败重试）。
 
 ---
 
-## 构建指南
+## 构建与测试指南
 
-### 1. 编译 Release APK
-需要 Android SDK 35 与 JDK 17+（推荐 Android Studio 内置 JBR）：
+需要 Android SDK 35 与 JDK 17+（推荐 Android Studio 内置 JBR 或 Temurin JDK 17）：
 
 ```bash
+# 运行全部单元测试并编译 Debug APK（包名 com.kotoba.app.debug，可与正式版共存）
+./gradlew testDebugUnitTest assembleDebug
+
+# 编译 R8 瘦身 Release APK
 ./gradlew assembleRelease
 ```
 
-输出安装包位于 `app/build/outputs/apk/release/app-release.apk`。
+输出安装包分别位于：
+- Debug：`app/build/outputs/apk/debug/app-debug.apk`
+- Release：`app/build/outputs/apk/release/app-release.apk`
 
-### 2. 配置正式发布签名（可选）
+### 配置正式发布签名（可选）
 在项目根目录创建 `keystore.properties`（已被 `.gitignore` 忽略，切勿提交到仓库）：
 
 ```properties
@@ -66,7 +102,8 @@ keyPassword=your_key_password
 
 ---
 
-## 开源致谢与许可
+## 版本历史、开源致谢与许可
 
-- 词表与声调底座致谢：[open-anki-jlpt-decks (Tanos)](https://github.com/jamsinclair/open-anki-jlpt-decks)、[Kanjium](https://github.com/mifunetoshiro/kanjium)、[UniDic / fugashi](https://github.com/polm/fugashi)、[FSRS](https://github.com/open-spaced-repetition/fsrs4anki)。
+- 详细版本变更记录请参阅 [CHANGELOG.md](CHANGELOG.md)。
+- 第三方词表数据、算法与开源组件许可归属请参阅 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
 - 本项目源代码采用 [MIT License](LICENSE) 开源。
