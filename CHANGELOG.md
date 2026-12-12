@@ -4,14 +4,30 @@
 
 ---
 
-## [Unreleased]
-
-### Changed
-- 工程配置优化：开启 `UserProgressDatabase` 的 Room Schema 导出（保留在 `app/schemas/`），为 `debug` 构建配置 `applicationIdSuffix = ".debug"` 以支持 Debug 与 Release 在真机共存，并补充 `kotlinx-coroutines-test` 测试依赖。
-- 开源协作规范：新增 GitHub Actions CI 工作流（`.github/workflows/ci.yml`）、Issue 模板、`THIRD_PARTY_LICENSES.md` 与完整联网与隐私说明。
+## [1.3.0] - 2026-12-12
 
 ### Added
-- 扩充核心业务逻辑 JUnit 4 单元测试至 30 条，覆盖 FSRS-5 调度算法（新词/复习/边界钳位）、LRC 双语歌词解析容错以及五段/一段/する动词与い形容词活用还原。
+- **双层去重离线日语语音系统（`OfflineAudioStorage` + `AndroidTtsAudioPlayer`）**：
+  - **分级离线语音包（按需下载）**：洞察页新增「五十音 104 假名 / JLPT N5 / N4 / N3 / N2 / N1」离线语音包管理，支持实时进度条、暂停与断点续传、单包独立卸载（自动 GC 回收无引用音频，不误删共用词），全局 SHA-256 去重且持久化保存于私有目录不受系统缓存清理影响。
+  - **歌词页「一键离线全曲句读」**：歌曲学习页新增顶部离线状态栏，一键缓存整首歌的每句朗读与全曲匹配词汇读音，断网状态下亦可完整听读；在歌词本删歌时自动回收专属句读文件。
+  - **30 MB 硬上限 LRU 随手听缓存**：平时随手点播自动缓存，超出 30 MB 自动淘汰最久未听音频，彻底防止空间膨胀；洞察页实时展示两层占用空间（MB）并支持独立清理临时缓存。
+  - **发音来源手动切换**：洞察页支持在「自动检测引擎」与「内置日语（离线优先）」之间一键切换并持久化（含 JSON 备份导出/导入）。
+- **首页学习起点引导与核心入口**：
+  - 首页顶部新增「学习起点」快捷下拉胶囊与底部切换面板（零基础 50 音 / N5–N1，附带各等级已掌握进度），无需进入洞察页深处设置。
+  - 首页新增 2×2 核心学习入口（五十音入门、歌词学日语直达、全量词库、假名听辨测/生词本复习），主任务卡片去术语化并强化新手引导。
+- **单元测试扩充至 36 项**：新增 `OfflineAudioStorageTest`（6 项），覆盖双层查找优先级、缓存本地提升、多包共用词安全 GC、LRU 硬上限淘汰与临时缓存独立清理；与既有的 FSRS-5、LRC 解析、日语活用还原测试合并共 36 项全部通过。
+
+### Changed
+- **Android 原生 `OverScroller` 物理阻尼引擎 + Compose 1.8**：
+  - 实现 `rememberNativeAndroidFlingBehavior()`，直接调用框架层 `android.widget.OverScroller` 与 `ViewConfiguration.getScrollFriction()` 按 VSync 逐帧驱动全应用 11 处上下滑动列表，还原原生安卓 / ColorOS 流体减速与回弹手感。
+  - 升级 Jetpack Compose BOM `2024.09.00` → `2025.05.00`（Compose 1.8.1），并恢复前台 `ProfileInstallerInitializer` ART Baseline Profile AOT 编译（继续保持合并清单 `0 Service / 0 Receiver`）。
+- 底部导航四标签统一为对称两字：`今日 · 路线 · 词库 · 洞察`。
+- 工程配置优化：开启 `UserProgressDatabase` 的 Room Schema 导出（保留在 `app/schemas/`），为 `debug` 构建配置 `applicationIdSuffix = ".debug"` 以支持 Debug 与 Release 在真机共存，补充 `kotlinx-coroutines-test` 与 GitHub Actions CI 工作流、Issue 模板、`THIRD_PARTY_LICENSES.md`。
+
+### Fixed
+- **彻底修复部分国产 ROM（如 ColorOS `AiService TTS`）谎报支持日语导致静音的问题**：过滤已知仅中文的厂商占位引擎，通过 `engine.voices` 强制校验已实际安装的离线 `ja` 语音包并显式绑定，同时新增 `1200ms` 运行时 `UtteranceProgressListener` 静默看门狗自动接管与 `MediaPlayer` `start()` 后再调速兼容处理。
+- **彻底修复四页顶部双层状态栏空白**：移除外层 `Scaffold` 顶部重复 inset 与子页面冗余嵌套 `Scaffold`，四个主页面顶部页眉高度完全统一对齐。
+- 修复洞察页「试听日语发音」按钮在窄屏下换行裁切的问题。
 
 ---
 

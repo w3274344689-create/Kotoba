@@ -14,6 +14,7 @@ import com.kotoba.app.data.prefs.UserSettings
 import com.kotoba.app.data.progress.FsrsCardEntity
 import com.kotoba.app.data.progress.ProgressDao
 import com.kotoba.app.data.progress.ReviewLogEntity
+import com.kotoba.app.domain.audio.AudioPackId
 import com.kotoba.app.domain.fsrs.CardLearningState
 import com.kotoba.app.domain.fsrs.FsrsCard
 import com.kotoba.app.domain.fsrs.FsrsScheduler
@@ -69,6 +70,20 @@ class KotobaRepository(
 
     suspend fun getVocabForJlptLevel(level: Int): List<VocabEntity> =
         withContext(Dispatchers.IO) { contentDao.getVocabByJlptLevel(level) }
+
+    suspend fun getTextsForAudioPack(packId: AudioPackId): List<String> =
+        withContext(Dispatchers.IO) {
+            when (packId) {
+                AudioPackId.KANA -> contentDao.getAllKana()
+                    .map { it.hiragana.trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                else -> contentDao.getVocabByJlptLevel(packId.jlptLevel ?: 5)
+                    .map { it.reading.trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+            }
+        }
 
     suspend fun getBookmarkedVocab(bookmarkedIds: Set<String>): List<VocabEntity> =
         withContext(Dispatchers.IO) {
@@ -348,6 +363,7 @@ class KotobaRepository(
                 put("darkMode", settings.darkMode.name)
                 put("autoSpeak", settings.autoSpeak)
                 put("slowSpeechDefault", settings.slowSpeechDefault)
+                put("preferOnlineAudio", settings.preferOnlineAudio)
             })
             put("bookmarks", JSONArray(bookmarks.toList()))
             put("fsrsStates", JSONArray().apply {
@@ -399,7 +415,8 @@ class KotobaRepository(
                 studyGoal = StudyGoal.entries.firstOrNull { it.name == s.optString("studyGoal") } ?: current.studyGoal,
                 darkMode = DarkModeOption.entries.firstOrNull { it.name == s.optString("darkMode") } ?: current.darkMode,
                 autoSpeak = s.optBoolean("autoSpeak", current.autoSpeak),
-                slowSpeechDefault = s.optBoolean("slowSpeechDefault", current.slowSpeechDefault)
+                slowSpeechDefault = s.optBoolean("slowSpeechDefault", current.slowSpeechDefault),
+                preferOnlineAudio = s.optBoolean("preferOnlineAudio", current.preferOnlineAudio)
             )
             preferencesStore.applyImportedSettings(imported)
         }

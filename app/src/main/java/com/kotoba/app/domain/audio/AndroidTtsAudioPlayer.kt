@@ -7,37 +7,58 @@ import android.media.MediaPlayer
 import android.os.Build
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
-import java.security.MessageDigest
+import java.util.Collections
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 
 class AndroidTtsAudioPlayer(
     context: Context
 ) : AudioPlayer {
 
     private val appContext = context.applicationContext
-    private val cacheDir = File(appContext.cacheDir, "kotoba_audio_cache").apply { mkdirs() }
+    private val storage = OfflineAudioStorage(
+        offlinePacksDir = File(appContext.filesDir, "kotoba_offline_packs"),
+        autoCacheDir = File(appContext.cacheDir, "kotoba_audio_cache"),
+        autoCacheMaxBytes = 30L * 1024L * 1024L
+    )
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val utteranceSeq = AtomicInteger(0)
 
     private var tts: TextToSpeech? = null
     private var mediaPlayer: MediaPlayer? = null
     private var activeFetchJob: Job? = null
+    private var packDownloadJob: Job? = null
+    private var watchdogJob: Job? = null
+    private var preferOnlineMode: Boolean = false
     private var pendingEngineQueue: ArrayDeque<Pair<String, String>> = ArrayDeque()
-    private var currentProbingLabel: String = "系统语音引擎"
     private var pendingSpeak: Triple<String, Boolean, ((String) -> Unit)?>? = null
+
+    @Volatile
+    private var activeLocalUtteranceId: String? = null
+    @Volatile
+    private var activeLocalFallbackPayload: Triple<String, Boolean, ((String) -> Unit)?>? = null
 
     private val _status = MutableStateFlow(TtsStatus.INITIALIZING)
     override val status: StateFlow<TtsStatus> = _status.asStateFlow()
@@ -45,28 +66,59 @@ class AndroidTtsAudioPlayer(
     private val _activeEngineLabel = MutableStateFlow("检测中…")
     override val activeEngineLabel: StateFlow<String> = _activeEngineLabel.asStateFlow()
 
-    private val _cachedClipCount = MutableStateFlow(countCachedFiles())
+    private val _storageStats = MutableStateFlow(storage.computeStorageStats())
+    override val storageStats: StateFlow<OfflineStorageStats> = _storageStats.asStateFlow()
+
+    private val _cachedClipCount = MutableStateFlow(_storageStats.value.totalClipCount)
     override val cachedClipCount: StateFlow<Int> = _cachedClipCount.asStateFlow()
 
+    private val _downloadProgress = MutableStateFlow<PackDownloadProgress?>(null)
+    override val downloadProgress: StateFlow<PackDownloadProgress?> = _downloadProgress.asStateFlow()
+
+    override fun setPreferOnline(preferOnline: Boolean) {
+        if (preferOnlineMode == preferOnline) return
+        preferOnlineMode = preferOnline
+        if (preferOnline) {
+            fallbackToOnlineEngine(reasonLabel = "内置日语语音（离线包优先 · 自动缓存）")
+        } else {
+            startLocalEngineProbe()
+        }
+    }
+
     override fun onForeground() {
-        refreshCacheCount()
+        refreshStorageStatsAsync()
+        if (preferOnlineMode) {
+            if (_status.value != TtsStatus.ONLINE_FALLBACK_READY) {
+                fallbackToOnlineEngine(reasonLabel = "内置日语语音（离线包优先 · 自动缓存）")
+            }
+            return
+        }
         if (tts == null && _status.value != TtsStatus.ONLINE_FALLBACK_READY) {
             startLocalEngineProbe()
         }
     }
 
     override fun onBackground() {
-        // Zero background footprint: cancel downloads, release MediaPlayer, unbind remote TTS binder
+        // Zero background footprint: cancel downloads/watchdogs, release MediaPlayer, unbind TTS binder
         pendingSpeak = null
+        activeLocalUtteranceId = null
+        activeLocalFallbackPayload = null
+        watchdogJob?.cancel()
+        watchdogJob = null
         activeFetchJob?.cancel()
         activeFetchJob = null
+        cancelOfflineDownload()
         releaseMediaPlayer()
         shutdownTtsOnly()
     }
 
     override fun retryInit(context: Context) {
         onBackground()
-        startLocalEngineProbe()
+        if (preferOnlineMode) {
+            fallbackToOnlineEngine(reasonLabel = "内置日语语音（离线包优先 · 自动缓存）")
+        } else {
+            startLocalEngineProbe()
+        }
     }
 
     private fun startLocalEngineProbe() {
@@ -74,21 +126,21 @@ class AndroidTtsAudioPlayer(
         pendingEngineQueue.clear()
         _status.value = TtsStatus.INITIALIZING
         _activeEngineLabel.value = "检测本地日语引擎…"
-        currentProbingLabel = "系统默认引擎"
 
         tts = TextToSpeech(appContext) { initStatus ->
+            if (preferOnlineMode) {
+                shutdownTtsOnly()
+                return@TextToSpeech
+            }
             val engine = tts
             if (initStatus == TextToSpeech.SUCCESS && engine != null) {
-                if (supportsJapanese(engine)) {
-                    val defaultPkg = engine.defaultEngine
-                    val label = engine.engines.firstOrNull { it.name == defaultPkg }?.label ?: "系统本地引擎"
-                    onLocalEngineReady(label)
+                val defaultPkg = engine.defaultEngine.orEmpty()
+                val defaultLabel = engine.engines.firstOrNull { it.name == defaultPkg }?.label ?: "系统本地引擎"
+                if (verifyRealJapaneseVoice(engine, defaultPkg, defaultLabel)) {
+                    onLocalEngineReady(defaultLabel)
                 } else {
-                    // Default engine (e.g. Chinese-only TTS Accessibility Engine) lacks Japanese.
-                    // Auto-probe all other installed TTS engines on the device!
-                    val defaultPkg = engine.defaultEngine
                     val others = engine.engines
-                        .filter { it.name != defaultPkg }
+                        .filter { it.name != defaultPkg && !isKnownNonJapaneseOemStub(it.name, it.label) }
                         .sortedByDescending { priorityScore(it.name) }
                         .map { it.name to it.label }
                     pendingEngineQueue.addAll(others)
@@ -108,10 +160,13 @@ class AndroidTtsAudioPlayer(
             return
         }
         val (pkgName, label) = next
-        currentProbingLabel = label
         tts = TextToSpeech(appContext, { initStatus ->
+            if (preferOnlineMode) {
+                shutdownTtsOnly()
+                return@TextToSpeech
+            }
             val engine = tts
-            if (initStatus == TextToSpeech.SUCCESS && engine != null && supportsJapanese(engine)) {
+            if (initStatus == TextToSpeech.SUCCESS && engine != null && verifyRealJapaneseVoice(engine, pkgName, label)) {
                 onLocalEngineReady(label)
             } else {
                 probeNextInstalledEngine()
@@ -119,11 +174,42 @@ class AndroidTtsAudioPlayer(
         }, pkgName)
     }
 
-    private fun supportsJapanese(engine: TextToSpeech): Boolean {
-        val res = runCatching { engine.setLanguage(Locale.JAPANESE) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
-        return res == TextToSpeech.LANG_AVAILABLE ||
-            res == TextToSpeech.LANG_COUNTRY_AVAILABLE ||
-            res == TextToSpeech.LANG_COUNTRY_VAR_AVAILABLE
+    private fun verifyRealJapaneseVoice(engine: TextToSpeech, pkgName: String, label: String): Boolean {
+        if (isKnownNonJapaneseOemStub(pkgName, label)) return false
+
+        val langRes = runCatching { engine.setLanguage(Locale.JAPANESE) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
+        val langOk = langRes == TextToSpeech.LANG_AVAILABLE ||
+            langRes == TextToSpeech.LANG_COUNTRY_AVAILABLE ||
+            langRes == TextToSpeech.LANG_COUNTRY_VAR_AVAILABLE
+        if (!langOk) return false
+
+        val voices = runCatching { engine.voices }.getOrNull() ?: return false
+        if (voices.isEmpty()) return false
+
+        val installedJaVoice = selectBestInstalledJapaneseVoice(voices) ?: return false
+        runCatching { engine.voice = installedJaVoice }
+        return true
+    }
+
+    private fun selectBestInstalledJapaneseVoice(voices: Set<Voice>): Voice? {
+        val candidates = voices.filter { v ->
+            val isJa = v.locale?.language.equals("ja", ignoreCase = true)
+            val notMissing = v.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true
+            val isOffline = !v.isNetworkConnectionRequired
+            isJa && notMissing && isOffline
+        }
+        if (candidates.isEmpty()) return null
+        return candidates.maxByOrNull { it.quality }
+    }
+
+    private fun isKnownNonJapaneseOemStub(pkgName: String, label: String): Boolean {
+        val combined = "${pkgName.lowercase(Locale.US)} ${label.lowercase(Locale.US)}"
+        return combined.contains("aiservice") ||
+            combined.contains("accessibility") ||
+            combined.contains("heytap.speechassist") ||
+            combined.contains("coloros.speech") ||
+            combined.contains("oplus.speech") ||
+            combined.contains("breeno")
     }
 
     private fun priorityScore(pkg: String): Int = when {
@@ -137,18 +223,60 @@ class AndroidTtsAudioPlayer(
     }
 
     private fun onLocalEngineReady(label: String) {
+        attachLocalWatchdogListener(tts)
         _activeEngineLabel.value = label
         _status.value = TtsStatus.LOCAL_READY
-        pendingSpeak?.let { (txt, slow, _) ->
+        pendingSpeak?.let { (txt, slow, onError) ->
             pendingSpeak = null
-            speakViaLocalTts(txt, slow)
+            speakViaLocalTts(txt, slow, onError)
         }
     }
 
-    private fun fallbackToOnlineEngine() {
-        // Release unused non-Japanese TTS binder immediately so we hold zero idle IPC memory
+    private fun attachLocalWatchdogListener(engine: TextToSpeech?) {
+        engine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {
+                if (utteranceId == activeLocalUtteranceId) {
+                    watchdogJob?.cancel()
+                    watchdogJob = null
+                }
+            }
+
+            override fun onDone(utteranceId: String?) {
+                if (utteranceId == activeLocalUtteranceId) {
+                    watchdogJob?.cancel()
+                    watchdogJob = null
+                    activeLocalUtteranceId = null
+                    activeLocalFallbackPayload = null
+                }
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+                triggerLocalRuntimeFallback(utteranceId)
+            }
+
+            override fun onError(utteranceId: String?, errorCode: Int) {
+                triggerLocalRuntimeFallback(utteranceId)
+            }
+        })
+    }
+
+    private fun triggerLocalRuntimeFallback(utteranceId: String?) {
+        if (utteranceId != null && utteranceId != activeLocalUtteranceId) return
+        val payload = activeLocalFallbackPayload ?: return
+        activeLocalUtteranceId = null
+        activeLocalFallbackPayload = null
+        watchdogJob?.cancel()
+        watchdogJob = null
+        ioScope.launch(Dispatchers.Main) {
+            fallbackToOnlineEngine(reasonLabel = "内置日语语音（本地引擎异常 · 自动接管）")
+            speakViaOnlineCache(payload.first, payload.second, payload.third)
+        }
+    }
+
+    private fun fallbackToOnlineEngine(reasonLabel: String = "内置日语语音（离线包优先 · 自动缓存）") {
         shutdownTtsOnly()
-        _activeEngineLabel.value = "在线日语发音（自动离线缓存）"
+        _activeEngineLabel.value = reasonLabel
         _status.value = TtsStatus.ONLINE_FALLBACK_READY
         pendingSpeak?.let { (txt, slow, onError) ->
             pendingSpeak = null
@@ -164,13 +292,21 @@ class AndroidTtsAudioPlayer(
         val cleaned = text.trim()
         if (cleaned.isEmpty()) return
 
+        if (preferOnlineMode) {
+            if (_status.value != TtsStatus.ONLINE_FALLBACK_READY) {
+                fallbackToOnlineEngine(reasonLabel = "内置日语语音（离线包优先 · 自动缓存）")
+            }
+            speakViaOnlineCache(cleaned, slow, onError)
+            return
+        }
+
         when (_status.value) {
             TtsStatus.LOCAL_READY -> {
                 if (tts == null) {
                     pendingSpeak = Triple(cleaned, slow, onError)
                     startLocalEngineProbe()
                 } else {
-                    speakViaLocalTts(cleaned, slow)
+                    speakViaLocalTts(cleaned, slow, onError)
                 }
             }
             TtsStatus.INITIALIZING -> {
@@ -182,10 +318,40 @@ class AndroidTtsAudioPlayer(
         }
     }
 
-    private fun speakViaLocalTts(text: String, slow: Boolean) {
+    private fun speakViaLocalTts(
+        text: String,
+        slow: Boolean,
+        onError: ((String) -> Unit)?
+    ) {
         releaseMediaPlayer()
-        tts?.setSpeechRate(if (slow) 0.68f else 0.94f)
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "kotoba_${text.hashCode()}")
+        val engine = tts
+        if (engine == null) {
+            fallbackToOnlineEngine()
+            speakViaOnlineCache(text, slow, onError)
+            return
+        }
+
+        val uid = "kotoba_${utteranceSeq.incrementAndGet()}"
+        activeLocalUtteranceId = uid
+        activeLocalFallbackPayload = Triple(text, slow, onError)
+
+        engine.setSpeechRate(if (slow) 0.68f else 0.94f)
+        val res = runCatching {
+            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, uid)
+        }.getOrDefault(TextToSpeech.ERROR)
+
+        if (res == TextToSpeech.ERROR) {
+            triggerLocalRuntimeFallback(uid)
+            return
+        }
+
+        watchdogJob?.cancel()
+        watchdogJob = ioScope.launch {
+            delay(1200)
+            if (activeLocalUtteranceId == uid) {
+                triggerLocalRuntimeFallback(uid)
+            }
+        }
     }
 
     private fun speakViaOnlineCache(
@@ -195,15 +361,16 @@ class AndroidTtsAudioPlayer(
     ) {
         activeFetchJob?.cancel()
         activeFetchJob = ioScope.launch {
-            val cachedFile = resolveCachedFile(text)
-            val audioFile = if (cachedFile.exists() && cachedFile.length() > 400L) {
-                cachedFile.setLastModified(System.currentTimeMillis())
-                cachedFile
+            // Tier 1 (offline packs) -> Tier 2 (LRU auto-cache) -> on-demand HTTPS download
+            val existing = storage.findPlayableFile(text)
+            val audioFile = if (existing != null) {
+                existing
             } else {
-                val downloaded = downloadJapaneseAudio(text, cachedFile)
+                val target = storage.autoCacheFileForText(text)
+                val downloaded = downloadJapaneseAudio(text, target)
                 if (downloaded != null) {
-                    pruneCacheIfNeeded()
-                    refreshCacheCount()
+                    storage.pruneAutoCacheIfNeeded()
+                    refreshStorageStatsSync()
                 }
                 downloaded
             }
@@ -214,10 +381,128 @@ class AndroidTtsAudioPlayer(
                 }
             } else {
                 withContext(Dispatchers.Main) {
-                    onError?.invoke("当前无法拉取在线日语发音，请检查网络或在设置中安装离线日语语音引擎")
+                    onError?.invoke("当前离线缓存中暂无此词，请联网播放或先下载对应离线语音包")
                 }
             }
         }
+    }
+
+    override fun downloadOfflinePack(
+        packKey: String,
+        label: String,
+        texts: List<String>,
+        onFinished: ((downloaded: Int, failed: Int) -> Unit)?
+    ) {
+        val uniqueTexts = texts.asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .toList()
+        if (uniqueTexts.isEmpty()) {
+            onFinished?.invoke(0, 0)
+            return
+        }
+
+        packDownloadJob?.cancel()
+        packDownloadJob = ioScope.launch {
+            val total = uniqueTexts.size
+            val completedCount = AtomicInteger(0)
+            val failedCount = AtomicInteger(0)
+            val collectedHashes = Collections.synchronizedSet(
+                LinkedHashSet(storage.readPackManifest(packKey))
+            )
+
+            _downloadProgress.value = PackDownloadProgress(
+                packKey = packKey,
+                label = label,
+                completed = 0,
+                total = total,
+                failed = 0,
+                isRunning = true
+            )
+
+            val semaphore = Semaphore(4)
+            try {
+                val tasks = uniqueTexts.map { itemText ->
+                    async {
+                        if (!isActive) return@async
+                        val hash = storage.hashKey(itemText)
+                        val alreadyReady = storage.promoteFromAutoCacheIfPresent(hash)
+                        if (alreadyReady) {
+                            collectedHashes.add(hash)
+                        } else {
+                            semaphore.withPermit {
+                                if (!isActive) return@withPermit
+                                val target = storage.packFileForHash(hash)
+                                val ok = downloadJapaneseAudio(itemText, target) != null
+                                if (ok) {
+                                    collectedHashes.add(hash)
+                                } else {
+                                    failedCount.incrementAndGet()
+                                }
+                                delay(35)
+                            }
+                        }
+                        val done = completedCount.incrementAndGet()
+                        if (done % 25 == 0) {
+                            storage.writePackManifest(packKey, collectedHashes)
+                        }
+                        if (done == total || done % 3 == 0) {
+                            _downloadProgress.value = PackDownloadProgress(
+                                packKey = packKey,
+                                label = label,
+                                completed = done,
+                                total = total,
+                                failed = failedCount.get(),
+                                isRunning = true
+                            )
+                        }
+                    }
+                }
+                tasks.awaitAll()
+            } finally {
+                if (collectedHashes.isNotEmpty()) {
+                    storage.writePackManifest(packKey, collectedHashes)
+                }
+                refreshStorageStatsSync()
+                val finalDone = completedCount.get()
+                val finalFail = failedCount.get()
+                _downloadProgress.value = null
+                withContext(Dispatchers.Main) {
+                    onFinished?.invoke(finalDone - finalFail, finalFail)
+                }
+            }
+        }
+    }
+
+    override fun cancelOfflineDownload() {
+        packDownloadJob?.cancel()
+        packDownloadJob = null
+        if (_downloadProgress.value != null) {
+            _downloadProgress.value = null
+        }
+    }
+
+    override fun deleteOfflinePack(packKey: String) {
+        if (_downloadProgress.value?.packKey == packKey) {
+            cancelOfflineDownload()
+        }
+        ioScope.launch {
+            storage.deletePackAndGc(packKey)
+            refreshStorageStatsSync()
+        }
+    }
+
+    override fun clearAllOfflinePacks() {
+        cancelOfflineDownload()
+        ioScope.launch {
+            storage.clearAllOfflinePacks()
+            refreshStorageStatsSync()
+        }
+    }
+
+    override fun countAvailableOffline(texts: List<String>): Int {
+        return storage.countAvailableOffline(texts)
     }
 
     private fun downloadJapaneseAudio(text: String, targetFile: File): File? {
@@ -230,16 +515,8 @@ class AndroidTtsAudioPlayer(
         )
         for (urlStr in candidates) {
             val bytes = fetchValidAudioBytes(urlStr)
-            if (bytes != null) {
-                val tmp = File(cacheDir, "${targetFile.name}.tmp")
-                runCatching {
-                    tmp.writeBytes(bytes)
-                    if (targetFile.exists()) targetFile.delete()
-                    tmp.renameTo(targetFile)
-                }.onSuccess {
-                    if (targetFile.exists() && targetFile.length() > 400L) return targetFile
-                }
-                tmp.delete()
+            if (bytes != null && storage.writeAudioBytesAtomically(targetFile, bytes)) {
+                return targetFile
             }
         }
         return null
@@ -262,8 +539,7 @@ class AndroidTtsAudioPlayer(
             val contentType = conn.contentType.orEmpty().lowercase(Locale.US)
             if (contentType.contains("text/html") || contentType.contains("application/json")) return null
             val data = conn.inputStream.use { it.readBytes() }
-            if (data.size < 400) return null
-            // Basic sanity check: reject HTML/JSON error bodies masquerading as 200
+            if (data.size <= OfflineAudioStorage.MIN_AUDIO_BYTES) return null
             val prefix = String(data, 0, minOf(16, data.size), Charsets.US_ASCII).trimStart()
             if (prefix.startsWith("<") || prefix.startsWith("{")) return null
             data
@@ -290,12 +566,12 @@ class AndroidTtsAudioPlayer(
                 )
                 setDataSource(file.absolutePath)
                 setOnPreparedListener { mp ->
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    mp.start()
+                    if (slow && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                         runCatching {
-                            mp.playbackParams = mp.playbackParams.setSpeed(if (slow) 0.72f else 1.0f)
+                            mp.playbackParams = mp.playbackParams.setSpeed(0.72f)
                         }
                     }
-                    mp.start()
                 }
                 setOnCompletionListener { mp ->
                     mp.release()
@@ -305,6 +581,7 @@ class AndroidTtsAudioPlayer(
                     mp.release()
                     if (mediaPlayer === mp) mediaPlayer = null
                     file.delete()
+                    refreshStorageStatsAsync()
                     onError?.invoke("音频解码失败，请重试")
                     true
                 }
@@ -317,37 +594,22 @@ class AndroidTtsAudioPlayer(
         }
     }
 
-    private fun resolveCachedFile(text: String): File {
-        val digest = MessageDigest.getInstance("SHA-256")
-            .digest(text.toByteArray(Charsets.UTF_8))
-            .take(12)
-            .joinToString("") { "%02x".format(it) }
-        return File(cacheDir, "$digest.mp3")
+    private fun refreshStorageStatsSync() {
+        val stats = storage.computeStorageStats()
+        _storageStats.value = stats
+        _cachedClipCount.value = stats.totalClipCount
     }
 
-    private fun pruneCacheIfNeeded(maxBytes: Long = 35L * 1024L * 1024L) {
-        val files = cacheDir.listFiles()?.filter { it.isFile && it.name.endsWith(".mp3") } ?: return
-        var total = files.sumOf { it.length() }
-        if (total <= maxBytes) return
-        for (f in files.sortedBy { it.lastModified() }) {
-            if (total <= maxBytes * 8 / 10) break
-            total -= f.length()
-            f.delete()
+    private fun refreshStorageStatsAsync() {
+        ioScope.launch {
+            refreshStorageStatsSync()
         }
-    }
-
-    private fun countCachedFiles(): Int {
-        return cacheDir.listFiles()?.count { it.isFile && it.name.endsWith(".mp3") } ?: 0
-    }
-
-    private fun refreshCacheCount() {
-        _cachedClipCount.value = countCachedFiles()
     }
 
     override fun clearAudioCache() {
         ioScope.launch {
-            cacheDir.listFiles()?.forEach { it.delete() }
-            refreshCacheCount()
+            storage.clearAutoCache()
+            refreshStorageStatsSync()
         }
     }
 
@@ -370,6 +632,10 @@ class AndroidTtsAudioPlayer(
 
     override fun stop() {
         pendingSpeak = null
+        activeLocalUtteranceId = null
+        activeLocalFallbackPayload = null
+        watchdogJob?.cancel()
+        watchdogJob = null
         activeFetchJob?.cancel()
         activeFetchJob = null
         releaseMediaPlayer()

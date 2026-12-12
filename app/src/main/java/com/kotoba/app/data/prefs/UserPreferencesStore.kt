@@ -30,7 +30,8 @@ data class UserSettings(
     val studyGoal: StudyGoal = StudyGoal.KANA_AND_N5,
     val darkMode: DarkModeOption = DarkModeOption.SYSTEM,
     val autoSpeak: Boolean = true,
-    val slowSpeechDefault: Boolean = false
+    val slowSpeechDefault: Boolean = false,
+    val preferOnlineAudio: Boolean = false
 )
 
 class UserPreferencesStore(context: Context) {
@@ -53,6 +54,7 @@ class UserPreferencesStore(context: Context) {
         val dark = DarkModeOption.entries.firstOrNull { it.name == darkName } ?: DarkModeOption.SYSTEM
         val autoSpeak = prefs.getBoolean(KEY_AUTO_SPEAK, true)
         val slowSpeech = prefs.getBoolean(KEY_SLOW_SPEECH, false)
+        val preferOnline = prefs.getBoolean(KEY_PREFER_ONLINE_AUDIO, false)
         return UserSettings(
             themeSeed = seed,
             targetRetention = retention,
@@ -60,7 +62,8 @@ class UserPreferencesStore(context: Context) {
             studyGoal = goal,
             darkMode = dark,
             autoSpeak = autoSpeak,
-            slowSpeechDefault = slowSpeech
+            slowSpeechDefault = slowSpeech,
+            preferOnlineAudio = preferOnline
         )
     }
 
@@ -105,6 +108,11 @@ class UserPreferencesStore(context: Context) {
         _settings.value = _settings.value.copy(slowSpeechDefault = slow)
     }
 
+    fun updatePreferOnlineAudio(preferOnline: Boolean) {
+        prefs.edit().putBoolean(KEY_PREFER_ONLINE_AUDIO, preferOnline).apply()
+        _settings.value = _settings.value.copy(preferOnlineAudio = preferOnline)
+    }
+
     fun toggleBookmark(stableId: String): Boolean {
         val current = _bookmarks.value
         val next = if (stableId in current) current - stableId else current + stableId
@@ -134,6 +142,7 @@ class UserPreferencesStore(context: Context) {
             .putString(KEY_DARK_MODE, imported.darkMode.name)
             .putBoolean(KEY_AUTO_SPEAK, imported.autoSpeak)
             .putBoolean(KEY_SLOW_SPEECH, imported.slowSpeechDefault)
+            .putBoolean(KEY_PREFER_ONLINE_AUDIO, imported.preferOnlineAudio)
             .apply()
         _settings.value = imported
     }
@@ -146,6 +155,7 @@ class UserPreferencesStore(context: Context) {
         private const val KEY_DARK_MODE = "dark_mode"
         private const val KEY_AUTO_SPEAK = "auto_speak"
         private const val KEY_SLOW_SPEECH = "slow_speech_default"
+        private const val KEY_PREFER_ONLINE_AUDIO = "prefer_online_audio"
         private const val KEY_BOOKMARKS = "bookmarked_ids"
     }
 }

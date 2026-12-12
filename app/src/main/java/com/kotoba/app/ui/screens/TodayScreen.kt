@@ -3,6 +3,7 @@ package com.kotoba.app.ui.screens
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +26,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -65,15 +68,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kotoba.app.data.content.StudyGroupEntity
 import com.kotoba.app.data.content.VocabEntity
+import com.kotoba.app.data.prefs.StudyGoal
 import com.kotoba.app.ui.components.KotobaIcons
 import com.kotoba.app.ui.components.PitchAccentText
 import com.kotoba.app.ui.theme.KotobaThemeSeed
+import com.kotoba.app.ui.theme.rememberNativeAndroidFlingBehavior
 import kotlin.math.roundToInt
 
 private val PillShape = RoundedCornerShape(50)
 private val CardShape20 = RoundedCornerShape(20.dp)
 private val CardShape24 = RoundedCornerShape(24.dp)
-private val HeroShape30 = RoundedCornerShape(30.dp)
+private val HeroShape28 = RoundedCornerShape(28.dp)
 private val BadgeShape14 = RoundedCornerShape(14.dp)
 
 @Immutable
@@ -93,10 +98,13 @@ data class TodaySummary(
 @Composable
 fun TodayScreen(
     summary: TodaySummary,
+    currentStudyGoal: StudyGoal,
+    jlptStages: List<JlptStageProgress>,
     currentSeed: KotobaThemeSeed,
     wordOfTheDay: VocabEntity?,
     bookmarkedIds: Set<String>,
     featuredGroups: List<StudyGroupEntity>,
+    onUpdateStudyGoal: (StudyGoal) -> Unit,
     onCycleTheme: () -> Unit,
     onOpenShare: () -> Unit,
     onRefreshWordOfDay: () -> Unit,
@@ -104,11 +112,15 @@ fun TodayScreen(
     onSpeak: (String, Boolean) -> Unit,
     onStartDailySession: () -> Unit,
     onOpenKanaPath: () -> Unit,
+    onOpenVocabLibrary: () -> Unit,
+    onOpenLyricsStudio: () -> Unit,
     onStartKanaQuiz: () -> Unit,
+    onStartBookmarkSession: () -> Unit,
     onOpenGroup: (StudyGroupEntity) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     var showWotdDetail by remember { mutableStateOf(false) }
+    var showStagePicker by remember { mutableStateOf(false) }
 
     val queueCount = summary.dueCount.coerceAtLeast(summary.dailyQueueTarget)
     val dailyGoal = (queueCount + summary.reviewedToday).coerceAtLeast(summary.dailyQueueTarget)
@@ -127,50 +139,95 @@ fun TodayScreen(
         label = "kanaProgress"
     )
 
+    val isBeginnerFresh = currentStudyGoal == StudyGoal.KANA_AND_N5 && summary.masteredKanaCount < 46
+    val currentStageInfo = remember(currentStudyGoal, jlptStages) {
+        currentStudyGoal.jlptLevel?.let { lvl -> jlptStages.firstOrNull { it.level == lvl } }
+    }
+
+    val heroEyebrow = when {
+        isBeginnerFresh -> "第 1 步 · 零基础五十音启蒙"
+        currentStageInfo != null -> "当前目标 · ${currentStudyGoal.label}（已掌握 ${currentStageInfo.mastered}/${currentStageInfo.total}）"
+        else -> "当前目标 · ${currentStudyGoal.label}"
+    }
+    val heroSubtitle = when {
+        summary.reviewedToday == 0 && isBeginnerFresh ->
+            "建议先从假名与基础词开始，听音 + 拼写四步记忆"
+        summary.dueCount > 0 ->
+            "含 ${summary.dueCount} 词到期复习 · 今日已完成 ${summary.reviewedToday} 词"
+        summary.reviewedToday > 0 ->
+            "今日已完成 ${summary.reviewedToday} 词 · 可继续学新词"
+        else ->
+            "每轮 ${summary.dailyQueueTarget} 词 · 离线记忆曲线自动排期"
+    }
+    val primaryCtaLabel = when {
+        summary.reviewedToday == 0 && isBeginnerFresh -> "从第 1 课开始学习"
+        summary.dueCount > 0 -> "开始今日复习（$queueCount 词）"
+        summary.reviewedToday >= dailyGoal -> "再学一轮新词"
+        else -> "开始今日学习（$queueCount 词）"
+    }
+
+    val nativeFling = rememberNativeAndroidFlingBehavior()
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 24.dp),
+        flingBehavior = nativeFling,
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Compact Editorial Header (zero wasted blank space!)
+        // 1. Unified Compact Header (zero wasted top space + 1-tap Learning Stage selector!)
         item(key = "header", contentType = "header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "言叶",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Text(
-                            text = "Kotoba",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(bottom = 3.dp)
-                        )
-                    }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Text(
-                        text = "ことば · 离线全库 ${summary.totalVocabCount} 词",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = "言叶",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
                     )
+                    Surface(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showStagePicker = true
+                        },
+                        shape = PillShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = currentStudyGoal.shortLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Icon(
+                                Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "切换学习起点",
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
                 }
 
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // 1-tap Theme Palette Cycler Pill
                     Surface(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -200,7 +257,6 @@ fun TodayScreen(
                         }
                     }
 
-                    // Streak / Reviewed Pill -> Tap to open Share Study Poster!
                     Surface(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -211,11 +267,11 @@ fun TodayScreen(
                         contentColor = MaterialTheme.colorScheme.onTertiaryContainer
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(KotobaIcons.Sparkle, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Icon(KotobaIcons.Sparkle, contentDescription = null, modifier = Modifier.size(13.dp))
                             Text(
                                 text = "${summary.reviewedToday}",
                                 style = MaterialTheme.typography.labelMedium,
@@ -233,10 +289,10 @@ fun TodayScreen(
             }
         }
 
-        // Flagship Deep-Tonal Editorial Hero Card with Zen Circle Motif & Ghost Kanji Watermark
+        // 2. Clear Guided Primary Task Hero Card
         item(key = "hero", contentType = "hero") {
             val heroStart = MaterialTheme.colorScheme.primary
-            val heroEnd = heroStart.copy(alpha = 0.86f)
+            val heroEnd = heroStart.copy(alpha = 0.88f)
             val heroBrush = remember(heroStart, heroEnd) {
                 Brush.linearGradient(colors = listOf(heroStart, heroEnd))
             }
@@ -247,35 +303,32 @@ fun TodayScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(HeroShape30)
+                    .clip(HeroShape28)
                     .background(heroBrush)
             ) {
-                // Subtle Japanese concentric wave-circle motif
                 Canvas(modifier = Modifier.matchParentSize()) {
                     val arcColor = heroText.copy(alpha = 0.08f)
                     val cx = size.width * 0.90f
                     val cy = size.height * 0.16f
-                    drawCircle(color = arcColor, radius = size.minDimension * 0.62f, center = Offset(cx, cy), style = Stroke(width = 1.5.dp.toPx()))
-                    drawCircle(color = arcColor, radius = size.minDimension * 0.44f, center = Offset(cx, cy), style = Stroke(width = 1.5.dp.toPx()))
-                    drawCircle(color = heroText.copy(alpha = 0.05f), radius = size.minDimension * 0.28f, center = Offset(cx, cy))
+                    drawCircle(color = arcColor, radius = size.minDimension * 0.60f, center = Offset(cx, cy), style = Stroke(width = 1.5.dp.toPx()))
+                    drawCircle(color = arcColor, radius = size.minDimension * 0.42f, center = Offset(cx, cy), style = Stroke(width = 1.5.dp.toPx()))
                 }
 
-                // Giant delicate ghost watermark
                 Text(
                     text = "言",
-                    fontSize = 116.sp,
+                    fontSize = 110.sp,
                     fontWeight = FontWeight.Bold,
                     color = heroText.copy(alpha = 0.07f),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(end = 12.dp)
+                        .padding(end = 10.dp)
                 )
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(22.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -284,34 +337,42 @@ fun TodayScreen(
                     ) {
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = "FSRS-5 · ${summary.studyGoalShortLabel} · 留存 ${(summary.targetRetention * 100).roundToInt()}%",
+                                text = heroEyebrow,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = heroText.copy(alpha = 0.82f),
+                                color = heroText.copy(alpha = 0.86f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Row(
                                 verticalAlignment = Alignment.Bottom,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
                                     text = "$queueCount",
-                                    fontSize = 46.sp,
-                                    lineHeight = 48.sp,
+                                    fontSize = 42.sp,
+                                    lineHeight = 44.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = heroText
                                 )
                                 Text(
-                                    text = "词待提取",
+                                    text = "词今日计划",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = heroText.copy(alpha = 0.92f),
-                                    modifier = Modifier.padding(bottom = 7.dp)
+                                    modifier = Modifier.padding(bottom = 5.dp)
                                 )
                             }
+                            Text(
+                                text = heroSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = heroText.copy(alpha = 0.80f),
+                                maxLines = 2
+                            )
                         }
+
+                        Spacer(Modifier.width(12.dp))
 
                         DailyProgressRing(
                             progressState = animatedDailyProgressState,
@@ -326,7 +387,7 @@ fun TodayScreen(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(52.dp),
+                            .height(50.dp),
                         shape = PillShape,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = heroCtaBg,
@@ -336,27 +397,79 @@ fun TodayScreen(
                         Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "开始主动回忆复习",
+                            text = primaryCtaLabel,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             softWrap = false
                         )
                     }
+
+                    // Friendly starter guide link so users immediately know they can jump to N5-N1
+                    Surface(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showStagePicker = true
+                        },
+                        shape = PillShape,
+                        color = heroText.copy(alpha = 0.14f),
+                        contentColor = heroText
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (isBeginnerFresh) "已认识五十音？点此切换起点（N5–N1）" else "调整当前学习起点（当前：${currentStudyGoal.shortLabel}）",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                KotobaIcons.ChevronRight,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // Borderless Tonal Bento Pair (Warm M3 Expressive Surfaces, Perfectly Aligned Heights)
-        item(key = "bento", contentType = "bento") {
+        // 3. Clear 4-Entry Learning Hub (2x2 Bento: Kana, JLPT Vocab, Lyrics Studio, Quick Quiz/Bookmarks)
+        item(key = "section_hub", contentType = "section_header") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "学习入口",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "五十音 → 词库 → 歌词跟唱",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        item(key = "bento_row_1", contentType = "bento") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // ① 五十音入门
                 Card(
                     onClick = onOpenKanaPath,
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(24.dp),
+                    shape = CardShape24,
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
                         contentColor = MaterialTheme.colorScheme.onSecondaryContainer
@@ -365,8 +478,8 @@ fun TodayScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            .padding(15.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -374,9 +487,9 @@ fun TodayScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = BadgeShape14,
                                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                modifier = Modifier.size(38.dp)
+                                modifier = Modifier.size(36.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(
@@ -393,12 +506,12 @@ fun TodayScreen(
                                 color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f)
                             )
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = "五十音筑基",
+                                text = "五十音入门",
                                 style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
                             )
                             LinearProgressIndicator(
                                 progress = { animatedKanaProgressState.value },
@@ -407,16 +520,17 @@ fun TodayScreen(
                                     .height(5.dp)
                                     .clip(PillShape),
                                 strokeCap = StrokeCap.Round,
-                                trackColor = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.12f)
+                                trackColor = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.14f)
                             )
                         }
                     }
                 }
 
+                // ② 歌词学日语（直达入口！）
                 Card(
-                    onClick = onStartKanaQuiz,
+                    onClick = onOpenLyricsStudio,
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(24.dp),
+                    shape = CardShape24,
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                         contentColor = MaterialTheme.colorScheme.onTertiaryContainer
@@ -425,8 +539,8 @@ fun TodayScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            .padding(15.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -434,13 +548,13 @@ fun TodayScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = BadgeShape14,
                                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                modifier = Modifier.size(38.dp)
+                                modifier = Modifier.size(36.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        KotobaIcons.VolumeUp,
+                                        KotobaIcons.MusicNote,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.tertiary,
                                         modifier = Modifier.size(19.dp)
@@ -448,20 +562,20 @@ fun TodayScreen(
                                 }
                             }
                             Text(
-                                text = "8 题",
+                                text = "LRC 跟唱",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.72f)
+                                color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.75f)
                             )
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = "假名听辨速测",
+                                text = "歌词学日语",
                                 style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
                             )
                             Text(
-                                text = "听音辨形 · 即时开练",
+                                text = "标假名 · 点词查释义",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.78f),
                                 maxLines = 1
@@ -472,7 +586,109 @@ fun TodayScreen(
             }
         }
 
-        // Editorial "Word of the Day · 今日拾遗" Card (Tap for full details, Refresh, Star, Speak!)
+        item(key = "bento_row_2", contentType = "bento") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // ③ 分级词库
+                Card(
+                    onClick = onOpenVocabLibrary,
+                    modifier = Modifier.weight(1f),
+                    shape = CardShape20,
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = BadgeShape14,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    KotobaIcons.GridModules,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "全量词库",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = "N5–N1 · ${summary.totalVocabCount} 词",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                // ④ 假名听辨速测 / 生词本复习
+                val hasBookmarks = bookmarkedIds.isNotEmpty()
+                Card(
+                    onClick = if (hasBookmarks) onStartBookmarkSession else onStartKanaQuiz,
+                    modifier = Modifier.weight(1f),
+                    shape = CardShape20,
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = BadgeShape14,
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    if (hasBookmarks) KotobaIcons.StarFilled else KotobaIcons.VolumeUp,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (hasBookmarks) "生词本复习" else "假名听辨测",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = if (hasBookmarks) "${bookmarkedIds.size} 词待巩固" else "8 题 · 听音辨形",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Editorial "Word of the Day · 今日拾遗" Card
         if (wordOfTheDay != null) {
             item(key = "wotd", contentType = "wotd") {
                 val isStarred = wordOfTheDay.stableId in bookmarkedIds
@@ -486,8 +702,8 @@ fun TodayScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -506,14 +722,14 @@ fun TodayScreen(
                                         .background(MaterialTheme.colorScheme.primary)
                                 )
                                 Text(
-                                    text = "今日拾遗 · JLPT N${wordOfTheDay.jlptLevel}",
+                                    text = "今日一词 · JLPT N${wordOfTheDay.jlptLevel}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 IconButton(
@@ -595,22 +811,22 @@ fun TodayScreen(
             }
         }
 
-        // Curated Context Groups (Visible immediately, borderless warm tonal cards)
+        // 5. Curated Context Groups
         item(key = "section_groups", contentType = "section_header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp),
+                    .padding(top = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "精选语境分组",
+                    text = "按场景背词",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "18 场景 × 7 词性",
+                    text = "18 生活场景 × 7 词性",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -632,14 +848,14 @@ fun TodayScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
                         shape = BadgeShape14,
                         color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(42.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Text(
@@ -674,6 +890,98 @@ fun TodayScreen(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                         modifier = Modifier.size(20.dp)
                     )
+                }
+            }
+        }
+    }
+
+    // Inline Stage Picker BottomSheet (Zero hunting in Settings!)
+    if (showStagePicker) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showStagePicker = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "选择你的学习起点",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "切换后，首页「开始今日学习」将直接推送该阶段词库，随时可改。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(2.dp))
+
+                StudyGoal.entries.forEach { goal ->
+                    val selected = goal == currentStudyGoal
+                    val stageMeta = goal.jlptLevel?.let { lvl -> jlptStages.firstOrNull { it.level == lvl } }
+                    val subtitle = when (goal) {
+                        StudyGoal.KANA_AND_N5 -> "零基础推荐：104 假名 + N5 核心词（已掌握 ${summary.masteredKanaCount}/${summary.totalKanaCount} 假名）"
+                        else -> {
+                            val progress = stageMeta?.let { "已掌握 ${it.mastered}/${it.total} 词" } ?: ""
+                            "已认识假名，直接专攻 ${goal.shortLabel} · $progress"
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onUpdateStudyGoal(goal)
+                            showStagePicker = false
+                        },
+                        shape = CardShape20,
+                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest,
+                        border = if (selected) {
+                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                        } else {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 13.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = goal.label,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                            if (selected) {
+                                Icon(
+                                    Icons.Rounded.Check,
+                                    contentDescription = "当前选中",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -808,7 +1116,7 @@ private fun DailyProgressRing(
     val value = progressState.value
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier.size(64.dp)
+        modifier = Modifier.size(62.dp)
     ) {
         CircularProgressIndicator(
             progress = { value },

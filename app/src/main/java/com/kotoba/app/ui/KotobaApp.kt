@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -53,6 +54,7 @@ import com.kotoba.app.data.content.StudyGroupEntity
 import com.kotoba.app.data.content.VocabEntity
 import com.kotoba.app.data.prefs.UserPreferencesStore
 import com.kotoba.app.data.repository.KotobaRepository
+import com.kotoba.app.domain.audio.AudioPackId
 import com.kotoba.app.domain.audio.AudioPlayer
 import com.kotoba.app.domain.audio.TtsStatus
 import com.kotoba.app.domain.lyrics.LyricsStore
@@ -82,7 +84,7 @@ import kotlin.math.abs
 
 private enum class KotobaTab(val label: String) {
     TODAY("今日"),
-    PATH("50音进阶"),
+    PATH("路线"),
     GROUPS("词库"),
     INSIGHTS("洞察");
 
@@ -111,6 +113,8 @@ fun KotobaApp(
     val ttsStatus by audioPlayer.status.collectAsStateWithLifecycle()
     val ttsEngineLabel by audioPlayer.activeEngineLabel.collectAsStateWithLifecycle()
     val cachedAudioCount by audioPlayer.cachedClipCount.collectAsStateWithLifecycle()
+    val audioStorageStats by audioPlayer.storageStats.collectAsStateWithLifecycle()
+    val packDownloadProgress by audioPlayer.downloadProgress.collectAsStateWithLifecycle()
 
     val allKanaFlow = remember(repository) { repository.observeAllKana() }
     val totalVocabCountFlow = remember(repository) { repository.observeTotalVocabCount() }
@@ -179,6 +183,7 @@ fun KotobaApp(
     val currentTab = KotobaTab.entries[pagerState.currentPage]
 
     var selectedGroup by remember { mutableStateOf<StudyGroupEntity?>(null) }
+    var openLyricsNonce by remember { mutableIntStateOf(0) }
     var activeSessionItems by remember { mutableStateOf<List<RecallItem>?>(null) }
     var shareModalTemplate by remember { mutableStateOf<ShareTemplate?>(null) }
     var wordOfTheDay by remember { mutableStateOf<VocabEntity?>(null) }
@@ -186,6 +191,10 @@ fun KotobaApp(
 
     LaunchedEffect(wotdOffset) {
         wordOfTheDay = repository.getWordOfTheDay(seedOffset = wotdOffset)
+    }
+
+    LaunchedEffect(settings.preferOnlineAudio) {
+        audioPlayer.setPreferOnline(settings.preferOnlineAudio)
     }
 
     // SAF JSON Export / Import Launchers (Zero Storage Permissions Needed)
@@ -372,10 +381,13 @@ fun KotobaApp(
                             when (KotobaTab.entries[page]) {
                                     KotobaTab.TODAY -> TodayScreen(
                                         summary = todaySummary,
+                                        currentStudyGoal = settings.studyGoal,
+                                        jlptStages = jlptStages,
                                         currentSeed = settings.themeSeed,
                                         wordOfTheDay = wordOfTheDay,
                                         bookmarkedIds = bookmarkedIds,
                                         featuredGroups = featuredGroups,
+                                        onUpdateStudyGoal = { preferencesStore.updateStudyGoal(it) },
                                         onCycleTheme = {
                                             val all = KotobaThemeSeed.entries
                                             val next = all[(all.indexOf(settings.themeSeed) + 1) % all.size]
@@ -402,11 +414,21 @@ fun KotobaApp(
                                             }
                                         },
                                         onOpenKanaPath = { navigateToTab(KotobaTab.PATH) },
+                                        onOpenVocabLibrary = {
+                                            selectedGroup = null
+                                            navigateToTab(KotobaTab.GROUPS)
+                                        },
+                                        onOpenLyricsStudio = {
+                                            selectedGroup = null
+                                            openLyricsNonce += 1
+                                            navigateToTab(KotobaTab.GROUPS)
+                                        },
                                         onStartKanaQuiz = {
                                             scope.launch {
                                                 activeSessionItems = repository.buildKanaQuizSession("SEION", false, 8)
                                             }
                                         },
+                                        onStartBookmarkSession = ::startBookmarkSession,
                                         onOpenGroup = { group ->
                                             selectedGroup = group
                                             navigateToTab(KotobaTab.GROUPS)
@@ -436,6 +458,8 @@ fun KotobaApp(
                                     KotobaTab.GROUPS -> GroupsScreen(
                                         repository = repository,
                                         lyricsStore = lyricsStore,
+                                        audioPlayer = audioPlayer,
+                                        openLyricsNonce = openLyricsNonce,
                                         contextGroups = contextGroups,
                                         posGroups = posGroups,
                                         totalVocabCount = totalVocabCount,
@@ -483,11 +507,14 @@ fun KotobaApp(
                                         allStates = allFsrsStates,
                                         recentLogs = recentLogs,
                                         jlptStages = jlptStages,
+                                        totalKanaCount = allKana.size,
                                         totalCards = allKana.size + totalVocabCount,
                                         bookmarkCount = bookmarkedIds.size,
                                         ttsStatus = ttsStatus,
                                         ttsEngineLabel = ttsEngineLabel,
                                         cachedAudioCount = cachedAudioCount,
+                                        storageStats = audioStorageStats,
+                                        downloadProgress = packDownloadProgress,
                                         settings = settings,
                                         onUpdateStudyGoal = { preferencesStore.updateStudyGoal(it) },
                                         onUpdateDailyNewLimit = { preferencesStore.updateDailyNewLimit(it) },
@@ -496,12 +523,44 @@ fun KotobaApp(
                                         onUpdateDarkMode = { preferencesStore.updateDarkMode(it) },
                                         onUpdateAutoSpeak = { preferencesStore.updateAutoSpeak(it) },
                                         onUpdateSlowSpeech = { preferencesStore.updateSlowSpeechDefault(it) },
+                                        onUpdatePreferOnlineAudio = { preferencesStore.updatePreferOnlineAudio(it) },
+                                        onDownloadAudioPack = { packId ->
+                                            scope.launch {
+                                                val texts = repository.getTextsForAudioPack(packId)
+                                                audioPlayer.downloadOfflinePack(
+                                                    packKey = packId.packKey,
+                                                    label = packId.title,
+                                                    texts = texts
+                                                ) { downloaded, failed ->
+                                                    scope.launch {
+                                                        val msg = if (failed == 0) {
+                                                            "${packId.title}离线语音包已就绪（$downloaded 条）"
+                                                        } else {
+                                                            "${packId.title}已离线 $downloaded 条，失败 $failed 条（可再次点继续补齐）"
+                                                        }
+                                                        snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onCancelAudioDownload = {
+                                            audioPlayer.cancelOfflineDownload()
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("已暂停下载，已获取语音已保留", duration = SnackbarDuration.Short)
+                                            }
+                                        },
+                                        onDeleteAudioPack = { packId ->
+                                            audioPlayer.deleteOfflinePack(packId.packKey)
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("已卸载「${packId.title}」离线语音包", duration = SnackbarDuration.Short)
+                                            }
+                                        },
                                         onOpenTtsSettings = { audioPlayer.openTtsSettings(context) },
                                         onRetryTts = { audioPlayer.retryInit(context) },
                                         onClearAudioCache = {
                                             audioPlayer.clearAudioCache()
                                             scope.launch {
-                                                snackbarHostState.showSnackbar("已清空本地语音缓存")
+                                                snackbarHostState.showSnackbar("已清空临时听词缓存（已下载离线包不受影响）")
                                             }
                                         },
                                         onTestSpeak = { speakJapaneseWithGuidance("おはようございます", false) },
@@ -549,15 +608,17 @@ fun KotobaApp(
                             }
                             Scaffold(
                                 containerColor = MaterialTheme.colorScheme.background,
+                                contentWindowInsets = WindowInsets(0, 0, 0, 0),
                                 snackbarHost = { SnackbarHost(snackbarHostState) },
                                 modifier = Modifier.weight(1f).fillMaxHeight()
                             ) { innerPadding ->
-                                mainPagerContent(Modifier.padding(innerPadding))
+                                mainPagerContent(Modifier.padding(bottom = innerPadding.calculateBottomPadding()))
                             }
                         }
                     } else {
                         Scaffold(
                             containerColor = MaterialTheme.colorScheme.background,
+                            contentWindowInsets = WindowInsets(0, 0, 0, 0),
                             snackbarHost = { SnackbarHost(snackbarHostState) },
                             bottomBar = {
                                 NavigationBar(
@@ -574,7 +635,7 @@ fun KotobaApp(
                                 }
                             }
                         ) { innerPadding ->
-                            mainPagerContent(Modifier.padding(innerPadding))
+                            mainPagerContent(Modifier.padding(bottom = innerPadding.calculateBottomPadding()))
                         }
                     }
                 }

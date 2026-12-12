@@ -79,6 +79,7 @@ import com.kotoba.app.domain.recall.RecallMode
 import com.kotoba.app.ui.components.KotobaIcons
 import com.kotoba.app.ui.components.PitchAccentText
 import com.kotoba.app.ui.theme.KotobaMotion
+import com.kotoba.app.ui.theme.rememberNativeAndroidFlingBehavior
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -275,10 +276,11 @@ fun SessionScreen(
                         }
                     }
 
+                    val nativeFling = rememberNativeAndroidFlingBehavior()
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
+                            .verticalScroll(rememberScrollState(), flingBehavior = nativeFling)
                             .padding(vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {

@@ -25,7 +25,9 @@ class MainActivity : ComponentActivity() {
         window.decorView.post { requestHighRefreshRate() }
 
         val app = application as KotobaApplication
-        audioPlayer = AndroidTtsAudioPlayer(this)
+        audioPlayer = AndroidTtsAudioPlayer(this).apply {
+            setPreferOnline(app.preferencesStore.settings.value.preferOnlineAudio)
+        }
 
         setContent {
             val settings by app.preferencesStore.settings.collectAsStateWithLifecycle()

@@ -77,6 +77,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kotoba.app.data.content.VocabEntity
 import com.kotoba.app.data.progress.FsrsCardEntity
 import com.kotoba.app.data.repository.KotobaRepository
+import com.kotoba.app.domain.audio.AudioPlayer
 import com.kotoba.app.domain.lyrics.AnalyzedLyricLine
 import com.kotoba.app.domain.lyrics.AnalyzedSong
 import com.kotoba.app.domain.lyrics.LyricToken
@@ -87,6 +88,7 @@ import com.kotoba.app.domain.lyrics.SavedSong
 import com.kotoba.app.domain.lyrics.SongAudioController
 import com.kotoba.app.domain.lyrics.SongPlaybackState
 import com.kotoba.app.ui.components.KotobaIcons
+import com.kotoba.app.ui.theme.rememberNativeAndroidFlingBehavior
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -105,6 +107,7 @@ private val LyricsPillShape = RoundedCornerShape(50)
 fun LyricsLibraryView(
     songs: List<SavedSong>,
     lyricsStore: LyricsStore,
+    audioPlayer: AudioPlayer,
     onOpenSong: (SavedSong) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
@@ -146,8 +149,10 @@ fun LyricsLibraryView(
         }
     }
 
+    val nativeFling = rememberNativeAndroidFlingBehavior()
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
+        flingBehavior = nativeFling,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -297,7 +302,8 @@ fun LyricsLibraryView(
                     IconButton(
                         onClick = {
                             lyricsStore.deleteSong(song.id)
-                            onShowMessage("已删除「${song.title}」")
+                            audioPlayer.deleteOfflinePack("song_${song.id}")
+                            onShowMessage("已删除「${song.title}」并清理对应离线句读")
                         },
                         modifier = Modifier.size(34.dp)
                     ) {
@@ -397,6 +403,7 @@ fun LyricsSongStudyView(
     song: SavedSong,
     repository: KotobaRepository,
     lyricsStore: LyricsStore,
+    audioPlayer: AudioPlayer,
     fsrsMap: Map<String, FsrsCardEntity>,
     bookmarkedIds: Set<String>,
     onToggleBookmark: (String) -> Unit,
@@ -557,6 +564,134 @@ fun LyricsSongStudyView(
             return
         }
 
+        // Full-song offline reading pack status & 1-tap cache bar
+        val audioStorageStats by audioPlayer.storageStats.collectAsStateWithLifecycle()
+        val activeDownload by audioPlayer.downloadProgress.collectAsStateWithLifecycle()
+        val songPackKey = remember(song.id) { "song_${song.id}" }
+        val songAudioTexts = remember(parsedLyrics, fullSongVocab) {
+            buildList {
+                parsedLyrics.lines.forEach { line ->
+                    val ja = line.japanese.trim()
+                    if (ja.isNotEmpty()) add(ja)
+                }
+                fullSongVocab.forEach { v ->
+                    val r = v.reading.trim()
+                    if (r.isNotEmpty()) add(r)
+                }
+            }.distinct()
+        }
+        val cachedSongClips = remember(songAudioTexts, audioStorageStats) {
+            audioPlayer.countAvailableOffline(songAudioTexts)
+        }
+        val isSongFullyOffline = songAudioTexts.isNotEmpty() && cachedSongClips >= songAudioTexts.size
+        val isDownloadingThisSong = activeDownload?.packKey == songPackKey
+
+        if (songAudioTexts.isNotEmpty() && studyMode != LyricsStudyMode.VOCAB) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (isSongFullyOffline) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                KotobaIcons.VolumeUp,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = when {
+                                    isDownloadingThisSong ->
+                                        "正在离线全曲句读（${activeDownload?.completed ?: 0}/${activeDownload?.total ?: songAudioTexts.size}）"
+                                    isSongFullyOffline ->
+                                        "全曲句读与词汇已离线（${songAudioTexts.size} 条 · 断网可听）"
+                                    else ->
+                                        "离线句读 $cachedSongClips/${songAudioTexts.size} 条 · 缓存后断网可听"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isSongFullyOffline) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (isDownloadingThisSong) {
+                            OutlinedButton(
+                                onClick = { audioPlayer.cancelOfflineDownload() },
+                                shape = LyricsPillShape,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                modifier = Modifier.height(28.dp)
+                            ) {
+                                Text("暂停", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            }
+                        } else if (!isSongFullyOffline) {
+                            FilledTonalButton(
+                                enabled = activeDownload == null,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    audioPlayer.downloadOfflinePack(
+                                        packKey = songPackKey,
+                                        label = song.title,
+                                        texts = songAudioTexts
+                                    ) { downloaded, failed ->
+                                        onShowMessage(
+                                            if (failed == 0) "「${song.title}」全曲句读与词汇已离线就绪（$downloaded 条）"
+                                            else "已离线 $downloaded 条，失败 $failed 条（可再次点缓存补齐）"
+                                        )
+                                    }
+                                },
+                                shape = LyricsPillShape,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                modifier = Modifier.height(28.dp)
+                            ) {
+                                Text(
+                                    text = if (cachedSongClips > 0) "补齐离线" else "离线全曲",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                    if (isDownloadingThisSong && activeDownload != null) {
+                        LinearProgressIndicator(
+                            progress = { activeDownload!!.fraction },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(LyricsPillShape),
+                            strokeCap = StrokeCap.Round
+                        )
+                    }
+                }
+            }
+        }
+
+        val nativeFling = rememberNativeAndroidFlingBehavior()
         when (studyMode) {
             LyricsStudyMode.READ -> {
                 LazyColumn(
@@ -564,6 +699,7 @@ fun LyricsSongStudyView(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
+                    flingBehavior = nativeFling,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -683,6 +819,7 @@ fun LyricsSongStudyView(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
+                    flingBehavior = nativeFling,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -848,6 +985,7 @@ fun LyricsSongStudyView(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
+                    flingBehavior = nativeFling,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {

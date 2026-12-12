@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -71,11 +73,13 @@ import com.kotoba.app.data.content.StudyGroupEntity
 import com.kotoba.app.data.content.VocabEntity
 import com.kotoba.app.data.progress.FsrsCardEntity
 import com.kotoba.app.data.repository.KotobaRepository
+import com.kotoba.app.domain.audio.AudioPlayer
 import com.kotoba.app.domain.lyrics.LyricsStore
 import com.kotoba.app.domain.lyrics.SavedSong
 import com.kotoba.app.ui.components.KotobaIcons
 import com.kotoba.app.ui.components.PitchAccentText
 import com.kotoba.app.ui.theme.KotobaMotion
+import com.kotoba.app.ui.theme.rememberNativeAndroidFlingBehavior
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -107,6 +111,8 @@ private sealed interface GroupsViewState {
 fun GroupsScreen(
     repository: KotobaRepository,
     lyricsStore: LyricsStore,
+    audioPlayer: AudioPlayer,
+    openLyricsNonce: Int,
     contextGroups: List<StudyGroupEntity>,
     posGroups: List<StudyGroupEntity>,
     totalVocabCount: Int,
@@ -145,6 +151,17 @@ fun GroupsScreen(
 
     // Preloaded view state so Shared-Axis X animates directly with real content (ZERO spinner blink!)
     var viewState by remember { mutableStateOf<GroupsViewState>(GroupsViewState.Grid("CONTEXT")) }
+
+    LaunchedEffect(openLyricsNonce) {
+        if (openLyricsNonce > 0) {
+            searchQuery = ""
+            selectedJlpt = null
+            showBookmarks = false
+            activeSongId = null
+            showLyrics = true
+            viewState = GroupsViewState.LyricsLibrary(savedSongs.size)
+        }
+    }
 
     LaunchedEffect(selectedGroup) {
         if (selectedGroup != null) {
@@ -231,55 +248,64 @@ fun GroupsScreen(
         }
     }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    val topTitle = when {
-                        activeSong != null -> activeSong.title
-                        selectedGroup != null -> selectedGroup.title
-                        showLyrics && searchQuery.isBlank() -> "歌词学日语"
-                        else -> "词库（$totalVocabCount 词）"
-                    }
-                    AnimatedContent(
-                        targetState = topTitle,
-                        transitionSpec = {
-                            (fadeIn(tween(200)) + slideInVertically(tween(220)) { it / 4 }) togetherWith
-                                (fadeOut(tween(120)) + slideOutVertically(tween(160)) { -it / 4 })
-                        },
-                        label = "groupsTitleTransition"
-                    ) { titleText ->
-                        Text(
-                            text = titleText,
-                            style = MaterialTheme.typography.titleLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        // Unified compact header sitting snugly right below the status bar (zero wasted void!)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (activeSong != null) {
+                IconButton(
+                    onClick = { activeSongId = null },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回歌词本")
+                }
+            } else if (selectedGroup != null) {
+                IconButton(
+                    onClick = { onSelectGroup(null) },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                }
+            }
+            val topTitle = when {
+                activeSong != null -> activeSong.title
+                selectedGroup != null -> selectedGroup.title
+                showLyrics && searchQuery.isBlank() -> "歌词学日语"
+                else -> "词库 · $totalVocabCount 词"
+            }
+            AnimatedContent(
+                targetState = topTitle,
+                transitionSpec = {
+                    (fadeIn(tween(200)) + slideInVertically(tween(220)) { it / 4 }) togetherWith
+                        (fadeOut(tween(120)) + slideOutVertically(tween(160)) { -it / 4 })
                 },
-                navigationIcon = {
-                    if (activeSong != null) {
-                        IconButton(onClick = { activeSongId = null }) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回歌词本")
-                        }
-                    } else if (selectedGroup != null) {
-                        IconButton(onClick = { onSelectGroup(null) }) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
+                label = "groupsTitleTransition",
+                modifier = Modifier.weight(1f)
+            ) { titleText ->
+                Text(
+                    text = titleText,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-            )
+            }
         }
-    ) { innerPadding ->
+
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
+                .fillMaxWidth()
+                .weight(1f)
         ) {
             if (selectedGroup == null && activeSong == null) {
                 Column(
@@ -408,6 +434,7 @@ fun GroupsScreen(
                     is GroupsViewState.LyricsLibrary -> LyricsLibraryView(
                         songs = savedSongs,
                         lyricsStore = lyricsStore,
+                        audioPlayer = audioPlayer,
                         onOpenSong = { song -> activeSongId = song.id },
                         onShowMessage = onShowMessage
                     )
@@ -419,6 +446,7 @@ fun GroupsScreen(
                                 song = songObj,
                                 repository = repository,
                                 lyricsStore = lyricsStore,
+                                audioPlayer = audioPlayer,
                                 fsrsMap = fsrsMap,
                                 bookmarkedIds = bookmarkedIds,
                                 onToggleBookmark = onToggleBookmark,
@@ -490,8 +518,10 @@ fun GroupsScreen(
                     is GroupsViewState.Grid -> {
                         val groups = if (state.dimension == "CONTEXT") contextGroups else posGroups
                         val rows = remember(groups) { groups.chunked(2) }
+                        val nativeFling = rememberNativeAndroidFlingBehavior()
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
+                            flingBehavior = nativeFling,
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
@@ -750,8 +780,10 @@ private fun VocabWordLazyList(
         }
     }
 
+    val nativeFling = rememberNativeAndroidFlingBehavior()
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
+        flingBehavior = nativeFling,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {

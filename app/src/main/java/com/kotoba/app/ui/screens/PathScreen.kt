@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -65,6 +66,7 @@ import com.kotoba.app.data.content.KanaEntity
 import com.kotoba.app.data.progress.FsrsCardEntity
 import com.kotoba.app.ui.components.KanaDrawingPad
 import com.kotoba.app.ui.components.KotobaIcons
+import com.kotoba.app.ui.theme.rememberNativeAndroidFlingBehavior
 
 private val KanaTileShape = RoundedCornerShape(16.dp)
 private val KanaCategories = listOf(
@@ -116,22 +118,47 @@ fun PathScreen(
         label = "pathTopBarColor"
     )
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = { Text("进阶路线 & 五十音", style = MaterialTheme.typography.titleLarge) },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = topBarColor)
-            )
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        // Unified compact header sitting snugly right below the status bar (zero wasted void!)
+        Surface(
+            color = topBarColor,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = "学习路线 & 五十音",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "先攻克五十音，再按 N5 → N1 逐级通关",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
-    ) { innerPadding ->
+
+        val nativeFling = rememberNativeAndroidFlingBehavior()
         LazyColumn(
             state = listState,
             modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(bottom = 24.dp),
+                .fillMaxWidth()
+                .weight(1f),
+            flingBehavior = nativeFling,
+            contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Compact Horizontal Stage 0 -> N1 Carousel (keeps 50-on table IMMEDIATELY visible above the fold!)

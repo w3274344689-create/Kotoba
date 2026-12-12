@@ -1,11 +1,11 @@
-# 言叶 · Kotoba (`v1.2.0`)
+# 言叶 · Kotoba (`v1.3.0`)
 
 [![GitHub Release](https://img.shields.io/github/v/release/w3274344689-create/Kotoba?style=flat-square&color=1C6A64&label=Release)](https://github.com/w3274344689-create/Kotoba/releases/latest)
 [![Android CI](https://img.shields.io/github/actions/workflow/status/w3274344689-create/Kotoba/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/w3274344689-create/Kotoba/actions/workflows/ci.yml)
 [![Android](https://img.shields.io/badge/Android-6.0%2B%20(API%2023--35)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/w3274344689-create/Kotoba/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
 
-一款极致轻量（约 **2.87 MB**）、**离线优先**、遵循 **Material You** 和纸美学的 Android 日语五十音、JLPT N5–N1 主动回忆背词与歌词学习应用。
+一款极致轻量（约 **2.91 MB**）、**离线优先**、遵循 **Material You** 和纸美学的 Android 日语五十音、JLPT N5–N1 主动回忆背词与歌词学习应用。
 
 > **立即下载正式版 APK**：前往 [**GitHub Releases 最新版本页**](https://github.com/w3274344689-create/Kotoba/releases/latest) 下载 `Kotoba-v*.apk`，直接安装即可在 Android 6.0+ 手机、折叠屏与平板上使用（升级覆盖安装自动保留全部 FSRS 记忆曲线）。
 
@@ -30,7 +30,10 @@
   - 支持剪贴板一键粘贴歌词或导入 `.lrc` / `.txt` 文件，自动解析时间戳与双语歌词；纯日文歌词支持**一键自动补全中文译文**并永久离线保存。
   - **离线 8,154 词活用还原与振假名注音**：自动还原五段/一段/する动词与い形容词活用形，在汉字上方标出假名注音，点词即查声调核与释义。
   - 支持**关联本地音频（MP3/FLAC）同步跟唱**、点击时间轴跳句、**单句 A-B 复读**与 `0.75x` 慢速跟读。
-  - 支持**歌词挖空跟练**与**本歌词单一键转入 FSRS 主动回忆复习**。
+  - 支持**歌词挖空跟练**、**一键离线缓存全曲句读**（删歌自动清理）与**本歌词单一键转入 FSRS 主动回忆复习**。
+- **双层去重离线日语语音系统**
+  - 自动核验本机真实离线日语 TTS 引擎（过滤谎报支持日语的厂商占位引擎，并配 `1.2s` 静默看门狗自动接管）；同时提供「自动检测引擎 / 内置日语（离线优先）」一键切换。
+  - **分级离线语音包按需下载**：洞察页支持按阶段下载五十音 104 假名与 JLPT N5–N1 离线语音包（支持暂停续传、SHA-256 全局去重、单包独立卸载 GC）；平时随手听播自动缓存并设 **30 MB LRU 硬上限**，防止空间膨胀。
 - **FSRS-5 间隔重复 + L1–L4 主动回忆引擎**
   - 自选备考起点（`50音起 / N5 / N4 / N3 / N2 / N1`）、每日队列容量（5–40 词）与目标留存率（82%–96%）。
   - 复习流支持**「重来」错词局内回炉**、一键星标加入**生词本**并随时发起专项训练。
@@ -39,9 +42,9 @@
 - **洞察可视化与本地无权限备份**
   - 30 天学习打卡热力图、连续学习天数（Streak）、JLPT 分级掌握进度条与 FSRS 稳定性分布。
   - 基于 Android SAF 文件选择器的 **JSON 进度导入/导出**（无需存储权限），换机不丢记忆曲线。
-- **纯净零后台 + 120Hz 原生流畅**
-  - 最终合并清单 **0 个 `<service>`、0 个 `<receiver>`**；退后台自动解绑远程 TTS 服务、暂停歌词播放器、挂起生命周期数据流并释放 SQLite 缓存内存。
-  - 自动解锁 120Hz/144Hz 原生高刷，支持 Android 6.0+（API 23–35）。
+- **纯净零后台 + 120Hz 原生阻尼**
+  - 最终合并清单 **0 个 `<service>`、0 个 `<receiver>`**；退后台自动解绑远程 TTS 服务、暂停下载与歌词播放器、挂起生命周期数据流并释放 SQLite 缓存内存。
+  - 自动解锁 120Hz/144Hz 原生高刷，全应用上下滑动接入 Android 原生 `OverScroller` 物理阻尼引擎与 Compose 1.8，支持 Android 6.0+（API 23–35）。
 
 ---
 
@@ -53,7 +56,7 @@
 
 | 场景 | 代码位置 | 触发条件 | 调用接口 / 服务类型 | 发送内容 | 离线持久化与断网/失效降级 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **在线日语发音兜底** | `AndroidTtsAudioPlayer.kt` | 仅当本机所有已安装系统 TTS 引擎均不支持日语，且用户播放**本地尚未缓存**的日语发音时触发（若本机有离线日语 TTS 则**永不联网**） | 按优先级依次尝试 3 个公开 HTTPS 语音源：<br>1. 有道词典日语语音（`dict.youdao.com/dictvoice`）<br>2. 百度翻译日语 TTS（`fanyi.baidu.com/gettts`）<br>3. Google Translate TTS（`translate.googleapis.com/translate_tts`） | 仅发送待朗读的日语文本，不附带设备信息或学习记录 | 成功拉取的 MP3 自动缓存至本地私有缓存（`kotoba_audio_cache/`，上限 35 MB LRU 自动清理，听过一次即可断网播放；洞察页可随时清缓存）。单源超时（5s/7s）或失败自动切下一源；全部不可用或断网时静默不崩溃并弹出轻提示，可随时在系统安装离线日语语音引擎替代。 |
+| **在线日语发音兜底与离线语音包下载** | `AndroidTtsAudioPlayer.kt`、`OfflineAudioStorage.kt` | 仅当本机无真实离线日语 TTS（或用户手动选「内置日语」），播放**本地尚未缓存**的发音，或用户主动点击下载「分级离线语音包 / 歌词离线全曲」时触发 | 按优先级依次尝试 3 个公开 HTTPS 语音源：<br>1. 有道词典日语语音（`dict.youdao.com/dictvoice`）<br>2. 百度翻译日语 TTS（`fanyi.baidu.com/gettts`）<br>3. Google Translate TTS（`translate.googleapis.com/translate_tts`） | 仅发送待朗读的日语文本，不附带设备信息或学习记录 | 采用双层去重本地存储：主动下载的分级离线包与歌词全曲句读持久化于 `filesDir/kotoba_offline_packs/`（支持单包卸载 GC）；平时随手点播缓存在 `cacheDir/kotoba_audio_cache/`（硬上限 30 MB LRU 自动清理）。已缓存音频优先 0 流量离线播放；全部源不可用或断网时静默不崩溃并弹出轻提示。 |
 | **歌词一键补全中文译文** | `LyricsTranslator.kt` | 仅当用户在「歌词学日语」中导入了纯日文歌词，并**主动点击「一键翻译」按钮**时按批（每批最多 12 行）触发 | HTTPS POST 请求有道移动版网页翻译接口（`m.youdao.com/translate`，`JA2ZH_CN`） | 仅发送当前歌曲缺失译文的日文歌词行，不附带歌名或设备标识 | 翻译完成后立即将双语内容写回本地私有歌单文件（`kotoba_lyrics_songs.json`），后续查阅完全离线。若断网、超时（6s/9s）或上游页面结构变更导致失败，保留原日文歌词不覆盖并弹出轻提示；用户也可随时直接粘贴双语 `.lrc` / 文本歌词，不影响离线注音、查词、挖空与 FSRS 复习。 |
 
 > 说明：仓库中的 `scripts/enrich_with_deepseek.py` 仅为开发构建期离线词库补全脚本，**不会**被打包进 Android APK，App 运行期不调用任何大模型 API。

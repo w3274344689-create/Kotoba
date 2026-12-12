@@ -74,6 +74,7 @@ import com.kotoba.app.ui.share.SharePosterRenderer
 import com.kotoba.app.ui.share.SharePosterStyle
 import com.kotoba.app.ui.share.ShareStatsData
 import com.kotoba.app.ui.share.ShareTemplate
+import com.kotoba.app.ui.theme.rememberNativeAndroidFlingBehavior
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -186,10 +187,11 @@ fun ShareScreen(
             }
 
             // Scrollable Studio Content (Poster Preview + Customization Controls)
+            val nativeFling = rememberNativeAndroidFlingBehavior()
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(rememberScrollState(), flingBehavior = nativeFling),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -64,9 +65,14 @@ import com.kotoba.app.data.prefs.StudyGoal
 import com.kotoba.app.data.prefs.UserSettings
 import com.kotoba.app.data.progress.FsrsCardEntity
 import com.kotoba.app.data.progress.ReviewLogEntity
+import com.kotoba.app.domain.audio.AudioPackId
+import com.kotoba.app.domain.audio.OfflineAudioStorage
+import com.kotoba.app.domain.audio.OfflineStorageStats
+import com.kotoba.app.domain.audio.PackDownloadProgress
 import com.kotoba.app.domain.audio.TtsStatus
 import com.kotoba.app.ui.components.KotobaIcons
 import com.kotoba.app.ui.theme.KotobaThemeSeed
+import com.kotoba.app.ui.theme.rememberNativeAndroidFlingBehavior
 import java.util.Calendar
 import kotlin.math.roundToInt
 
@@ -79,11 +85,14 @@ fun InsightsScreen(
     allStates: List<FsrsCardEntity>,
     recentLogs: List<ReviewLogEntity>,
     jlptStages: List<JlptStageProgress>,
+    totalKanaCount: Int,
     totalCards: Int,
     bookmarkCount: Int,
     ttsStatus: TtsStatus,
     ttsEngineLabel: String,
     cachedAudioCount: Int,
+    storageStats: OfflineStorageStats,
+    downloadProgress: PackDownloadProgress?,
     settings: UserSettings,
     onUpdateStudyGoal: (StudyGoal) -> Unit,
     onUpdateDailyNewLimit: (Int) -> Unit,
@@ -92,6 +101,10 @@ fun InsightsScreen(
     onUpdateDarkMode: (DarkModeOption) -> Unit,
     onUpdateAutoSpeak: (Boolean) -> Unit,
     onUpdateSlowSpeech: (Boolean) -> Unit,
+    onUpdatePreferOnlineAudio: (Boolean) -> Unit,
+    onDownloadAudioPack: (AudioPackId) -> Unit,
+    onCancelAudioDownload: () -> Unit,
+    onDeleteAudioPack: (AudioPackId) -> Unit,
     onOpenTtsSettings: () -> Unit,
     onRetryTts: () -> Unit,
     onClearAudioCache: () -> Unit,
@@ -133,30 +146,46 @@ fun InsightsScreen(
         label = "insightsTopBarColor"
     )
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = { Text("洞察与设置", style = MaterialTheme.typography.titleLarge) },
-                actions = {
-                    IconButton(onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onOpenShareStreak()
-                    }) {
-                        Icon(KotobaIcons.Share, contentDescription = "分享打卡海报")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = topBarColor)
-            )
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        // Unified compact header sitting snugly right below the status bar (zero wasted void!)
+        Surface(
+            color = topBarColor,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(start = 18.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "洞察与设置",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                IconButton(onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onOpenShareStreak()
+                }) {
+                    Icon(KotobaIcons.Share, contentDescription = "分享打卡海报")
+                }
+            }
         }
-    ) { innerPadding ->
+
+        val nativeFling = rememberNativeAndroidFlingBehavior()
         LazyColumn(
             state = listState,
             modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                .fillMaxWidth()
+                .weight(1f),
+            flingBehavior = nativeFling,
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // 1. 30-Day Study Heatmap & Streak Hero Card
@@ -446,14 +475,37 @@ fun InsightsScreen(
 
                         Text(
                             text = when (ttsStatus) {
-                                TtsStatus.LOCAL_READY -> "当前使用：$ttsEngineLabel（全离线发声）"
+                                TtsStatus.LOCAL_READY -> "当前使用：$ttsEngineLabel（已核验离线日语声库）"
                                 TtsStatus.ONLINE_FALLBACK_READY ->
-                                    "手机自带语音无日语包，已自动启用国内直连日语发音，听过一次即自动缓存到本地（已缓存 $cachedAudioCount 条，之后断网也能播）。"
+                                    "当前使用：$ttsEngineLabel（已缓存 $cachedAudioCount 条，听过一次即可断网离线播放）。"
                                 TtsStatus.INITIALIZING -> "正在自动扫描本机全部语音引擎…"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            SegmentedButton(
+                                selected = !settings.preferOnlineAudio,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onUpdatePreferOnlineAudio(false)
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(0, 2)
+                            ) {
+                                Text("自动检测引擎", maxLines = 1, softWrap = false)
+                            }
+                            SegmentedButton(
+                                selected = settings.preferOnlineAudio,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onUpdatePreferOnlineAudio(true)
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(1, 2)
+                            ) {
+                                Text("内置日语（离线优先）", maxLines = 1, softWrap = false)
+                            }
+                        }
 
                         Button(
                             onClick = onTestSpeak,
@@ -462,7 +514,7 @@ fun InsightsScreen(
                         ) {
                             Icon(KotobaIcons.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("试听日语发音（おはようございます）", maxLines = 1)
+                            Text("试听日语发音 · おはよう", maxLines = 1, softWrap = false)
                         }
 
                         Row(
@@ -483,12 +535,173 @@ fun InsightsScreen(
                             ) {
                                 Text("重扫引擎", maxLines = 1)
                             }
-                            if (cachedAudioCount > 0) {
+                            if (storageStats.autoCacheClipCount > 0) {
                                 OutlinedButton(
                                     onClick = onClearAudioCache,
                                     shape = RoundedCornerShape(50)
                                 ) {
                                     Text("清缓存", maxLines = 1)
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                        // Two-Tier Offline Audio Pack Manager (Persistent Packs + 30MB LRU Auto-Cache)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "分级离线语音包（按需下载）",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "已占 ${OfflineAudioStorage.formatMegabytes(storageStats.totalSizeBytes)}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Text(
+                                text = "离线包 ${storageStats.packClipCount} 条（${OfflineAudioStorage.formatMegabytes(storageStats.packSizeBytes)}，持久保留可单独卸载） · 临时缓存 ${storageStats.autoCacheClipCount} 条（${OfflineAudioStorage.formatMegabytes(storageStats.autoCacheSizeBytes)} / 上限 30 MB）",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            if (downloadProgress != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "正在下载 ${downloadProgress.label}（${downloadProgress.completed}/${downloadProgress.total}）",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            OutlinedButton(
+                                                onClick = onCancelAudioDownload,
+                                                shape = RoundedCornerShape(50),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                                modifier = Modifier.height(30.dp)
+                                            ) {
+                                                Text("暂停", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                            }
+                                        }
+                                        LinearProgressIndicator(
+                                            progress = { downloadProgress.fraction },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(6.dp)
+                                                .clip(RoundedCornerShape(50)),
+                                            strokeCap = StrokeCap.Round
+                                        )
+                                    }
+                                }
+                            }
+
+                            val stageTotalByLevel = remember(jlptStages) {
+                                jlptStages.associate { it.level to it.total }
+                            }
+                            AudioPackId.entries.forEach { packId ->
+                                val packTotal = if (packId == AudioPackId.KANA) {
+                                    totalKanaCount
+                                } else {
+                                    stageTotalByLevel[packId.jlptLevel] ?: 0
+                                }
+                                val packCached = storageStats.packManifestCounts[packId.packKey] ?: 0
+                                val isComplete = packTotal > 0 && packCached >= (packTotal * 0.92).toInt().coerceAtLeast(1)
+                                val isPartial = !isComplete && packCached > 0
+                                val isThisDownloading = downloadProgress?.packKey == packId.packKey
+
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                                        ) {
+                                            Text(
+                                                text = packId.title,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            val subText = when {
+                                                isComplete -> "已完整离线 · $packCached 条"
+                                                isPartial -> "已离线 $packCached / $packTotal 条 · 可续传"
+                                                else -> "$packTotal 词 · ${packId.estimateLabel}"
+                                            }
+                                            Text(
+                                                text = subText,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (isComplete) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (packCached > 0 && !isThisDownloading) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        onDeleteAudioPack(packId)
+                                                    },
+                                                    shape = RoundedCornerShape(50),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                                    modifier = Modifier.height(30.dp)
+                                                ) {
+                                                    Text("卸载", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                                }
+                                            }
+                                            if (!isComplete) {
+                                                FilledTonalButton(
+                                                    enabled = downloadProgress == null,
+                                                    onClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        onDownloadAudioPack(packId)
+                                                    },
+                                                    shape = RoundedCornerShape(50),
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                                    modifier = Modifier.height(30.dp)
+                                                ) {
+                                                    Text(
+                                                        text = when {
+                                                            isThisDownloading -> "下载中"
+                                                            isPartial -> "续传"
+                                                            else -> "下载"
+                                                        },
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -647,7 +860,7 @@ fun InsightsScreen(
                             .padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text("关于言叶 v1.2.0", style = MaterialTheme.typography.titleMedium)
+                        Text("关于言叶 v1.3.0", style = MaterialTheme.typography.titleMedium)
                         Text(
                             "• 内置只读内容库 (kotoba_content_v4.db，104 假名 + 8,154 词全量 N5–N1 精补词库) 与用户 FSRS 进度库物理分离。\n" +
                                 "• 支持 120Hz 高刷物理阻尼滚动、生词本专项回炉、30 天打卡热力图与 JSON 本地备份。\n" +
