@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -19,6 +20,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -32,6 +34,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -49,6 +52,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import com.kotoba.app.data.content.StudyGroupEntity
 import com.kotoba.app.data.content.VocabEntity
@@ -57,6 +61,7 @@ import com.kotoba.app.data.repository.KotobaRepository
 import com.kotoba.app.domain.audio.AudioPackId
 import com.kotoba.app.domain.audio.AudioPlayer
 import com.kotoba.app.domain.audio.TtsStatus
+import com.kotoba.app.domain.fsrs.WeakWordsSelector
 import com.kotoba.app.domain.lyrics.LyricsStore
 import com.kotoba.app.domain.recall.RecallItem
 import com.kotoba.app.ui.components.KotobaIcons
@@ -69,11 +74,15 @@ import com.kotoba.app.ui.screens.ShareScreen
 import com.kotoba.app.ui.screens.TodayScreen
 import com.kotoba.app.ui.screens.TodaySummary
 import com.kotoba.app.ui.screens.computeHeatmapStats
+import com.kotoba.app.ui.share.SharePosterStyle
 import com.kotoba.app.ui.share.ShareStatsData
 import com.kotoba.app.ui.share.ShareTemplate
+import com.kotoba.app.ui.theme.KotobaAtmosphericBackdrop
 import com.kotoba.app.ui.theme.KotobaMotion
 import com.kotoba.app.ui.theme.KotobaTheme
 import com.kotoba.app.ui.theme.KotobaThemeSeed
+import com.kotoba.app.ui.theme.LocalKotobaAtmosphere
+import com.kotoba.app.ui.theme.ThemeTransitionCurtain
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -185,16 +194,29 @@ fun KotobaApp(
     var selectedGroup by remember { mutableStateOf<StudyGroupEntity?>(null) }
     var openLyricsNonce by remember { mutableIntStateOf(0) }
     var activeSessionItems by remember { mutableStateOf<List<RecallItem>?>(null) }
+    var lastSessionStarter by remember { mutableStateOf<(suspend () -> List<RecallItem>)?>(null) }
     var shareModalTemplate by remember { mutableStateOf<ShareTemplate?>(null) }
     var wordOfTheDay by remember { mutableStateOf<VocabEntity?>(null) }
     var wotdOffset by remember { mutableIntStateOf(0) }
+    var displayedThemeSeed by remember { mutableStateOf(settings.themeSeed) }
 
-    LaunchedEffect(wotdOffset) {
-        wordOfTheDay = repository.getWordOfTheDay(seedOffset = wotdOffset)
+    LaunchedEffect(wotdOffset, settings.studyGoal) {
+        wordOfTheDay = repository.getWordOfTheDay(
+            seedOffset = wotdOffset,
+            jlptLevel = settings.studyGoal.jlptLevel
+        )
     }
 
     LaunchedEffect(settings.preferOnlineAudio) {
         audioPlayer.setPreferOnline(settings.preferOnlineAudio)
+    }
+
+    // Keep the screen awake ONLY while an offline audio pack is downloading in the foreground
+    val hostView = LocalView.current
+    val isDownloadingPack = packDownloadProgress != null
+    DisposableEffect(isDownloadingPack, hostView) {
+        hostView.keepScreenOn = isDownloadingPack
+        onDispose { hostView.keepScreenOn = false }
     }
 
     // SAF JSON Export / Import Launchers (Zero Storage Permissions Needed)
@@ -307,14 +329,36 @@ fun KotobaApp(
         }
     }
 
-    fun startBookmarkSession() {
+    val weakVocabCount = remember(allFsrsStates) {
+        WeakWordsSelector.selectWeakVocabIds(allFsrsStates).size
+    }
+
+    fun launchSession(
+        emptyMessage: String? = null,
+        builder: suspend () -> List<RecallItem>
+    ) {
+        lastSessionStarter = builder
         scope.launch {
-            val items = repository.buildBookmarkSession(bookmarkedIds, maxItems = 20)
+            val items = builder()
             if (items.isEmpty()) {
-                snackbarHostState.showSnackbar("生词本为空，点击词卡星标即可收藏")
+                if (!emptyMessage.isNullOrBlank()) {
+                    snackbarHostState.showSnackbar(emptyMessage)
+                }
             } else {
                 activeSessionItems = items
             }
+        }
+    }
+
+    fun startBookmarkSession() {
+        launchSession("生词本为空，点击词卡星标即可收藏") {
+            repository.buildBookmarkSession(bookmarkedIds, maxItems = 20)
+        }
+    }
+
+    fun startWeakWordsSession() {
+        launchSession("目前没有高频错题，继续保持！") {
+            repository.buildWeakWordsSession(maxItems = 20)
         }
     }
 
@@ -354,12 +398,13 @@ fun KotobaApp(
         snapAnimationSpec = KotobaMotion.pagerSnapSpring()
     )
 
-    KotobaTheme(seed = settings.themeSeed, darkTheme = darkTheme) {
+    KotobaTheme(seed = displayedThemeSeed, darkTheme = darkTheme) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
         ) {
+            KotobaAtmosphericBackdrop()
             val isWideScreen = maxWidth >= 600.dp
 
             val mainPagerContent: @Composable (Modifier) -> Unit = { contentModifier ->
@@ -406,8 +451,8 @@ fun KotobaApp(
                                         },
                                         onSpeak = ::speakJapaneseWithGuidance,
                                         onStartDailySession = {
-                                            scope.launch {
-                                                activeSessionItems = repository.buildDailySession(
+                                            launchSession {
+                                                repository.buildDailySession(
                                                     studyGoal = settings.studyGoal,
                                                     maxItems = settings.dailyNewLimit
                                                 )
@@ -424,8 +469,8 @@ fun KotobaApp(
                                             navigateToTab(KotobaTab.GROUPS)
                                         },
                                         onStartKanaQuiz = {
-                                            scope.launch {
-                                                activeSessionItems = repository.buildKanaQuizSession("SEION", false, 8)
+                                            launchSession {
+                                                repository.buildKanaQuizSession("SEION", false, 8)
                                             }
                                         },
                                         onStartBookmarkSession = ::startBookmarkSession,
@@ -444,13 +489,13 @@ fun KotobaApp(
                                             scope.launch { repository.toggleKanaQuickMaster(stableId) }
                                         },
                                         onStartKanaQuiz = { category, useKatakana ->
-                                            scope.launch {
-                                                activeSessionItems = repository.buildKanaQuizSession(category, useKatakana, 10)
+                                            launchSession {
+                                                repository.buildKanaQuizSession(category, useKatakana, 10)
                                             }
                                         },
                                         onStartJlptSession = { level ->
-                                            scope.launch {
-                                                activeSessionItems = repository.buildJlptLevelSession(level, settings.dailyNewLimit)
+                                            launchSession {
+                                                repository.buildJlptLevelSession(level, settings.dailyNewLimit)
                                             }
                                         }
                                     )
@@ -470,30 +515,27 @@ fun KotobaApp(
                                         masteredByPos = masteredByPos,
                                         fsrsMap = fsrsMap,
                                         bookmarkedIds = bookmarkedIds,
+                                        weakVocabCount = weakVocabCount,
                                         selectedGroup = selectedGroup,
                                         onSelectGroup = { selectedGroup = it },
                                         onToggleBookmark = { id -> preferencesStore.toggleBookmark(id) },
                                         onBatchBookmark = { ids -> preferencesStore.addBookmarks(ids) },
                                         onSpeak = ::speakJapaneseWithGuidance,
                                         onStartGroupSession = { dimension, groupCode ->
-                                            scope.launch {
-                                                activeSessionItems = repository.buildGroupSession(dimension, groupCode, settings.dailyNewLimit)
+                                            launchSession {
+                                                repository.buildGroupSession(dimension, groupCode, settings.dailyNewLimit)
                                             }
                                         },
                                         onStartJlptSession = { level ->
-                                            scope.launch {
-                                                activeSessionItems = repository.buildJlptLevelSession(level, settings.dailyNewLimit)
+                                            launchSession {
+                                                repository.buildJlptLevelSession(level, settings.dailyNewLimit)
                                             }
                                         },
                                         onStartBookmarkSession = ::startBookmarkSession,
+                                        onStartWeakWordsSession = ::startWeakWordsSession,
                                         onStartSongVocabSession = { vocabIds ->
-                                            scope.launch {
-                                                val items = repository.buildVocabIdsSession(vocabIds, maxItems = 25)
-                                                if (items.isEmpty()) {
-                                                    snackbarHostState.showSnackbar("本首歌未匹配到可复习词汇")
-                                                } else {
-                                                    activeSessionItems = items
-                                                }
+                                            launchSession("本首歌未匹配到可复习词汇") {
+                                                repository.buildVocabIdsSession(vocabIds, maxItems = 25)
                                             }
                                         },
                                         onShowMessage = { msg ->
@@ -510,6 +552,7 @@ fun KotobaApp(
                                         totalKanaCount = allKana.size,
                                         totalCards = allKana.size + totalVocabCount,
                                         bookmarkCount = bookmarkedIds.size,
+                                        weakVocabCount = weakVocabCount,
                                         ttsStatus = ttsStatus,
                                         ttsEngineLabel = ttsEngineLabel,
                                         cachedAudioCount = cachedAudioCount,
@@ -572,6 +615,7 @@ fun KotobaApp(
                                             importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                                         },
                                         onStartBookmarkSession = ::startBookmarkSession,
+                                        onStartWeakWordsSession = ::startWeakWordsSession,
                                         onOpenShareStreak = { shareModalTemplate = ShareTemplate.STREAK }
                                     )
                                 }
@@ -592,10 +636,11 @@ fun KotobaApp(
                             }
                         }
                 ) {
+                    val atmosphere = LocalKotobaAtmosphere.current
                     if (isWideScreen) {
                         Row(modifier = Modifier.fillMaxSize()) {
                             NavigationRail(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                                containerColor = atmosphere.navBarBg
                             ) {
                                 KotobaTab.entries.forEach { tab ->
                                     NavigationRailItem(
@@ -607,7 +652,7 @@ fun KotobaApp(
                                 }
                             }
                             Scaffold(
-                                containerColor = MaterialTheme.colorScheme.background,
+                                containerColor = Color.Transparent,
                                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                                 snackbarHost = { SnackbarHost(snackbarHostState) },
                                 modifier = Modifier.weight(1f).fillMaxHeight()
@@ -617,20 +662,28 @@ fun KotobaApp(
                         }
                     } else {
                         Scaffold(
-                            containerColor = MaterialTheme.colorScheme.background,
+                            containerColor = Color.Transparent,
                             contentWindowInsets = WindowInsets(0, 0, 0, 0),
                             snackbarHost = { SnackbarHost(snackbarHostState) },
                             bottomBar = {
-                                NavigationBar(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                                ) {
-                                    KotobaTab.entries.forEach { tab ->
-                                        NavigationBarItem(
-                                            selected = currentTab == tab,
-                                            onClick = { navigateToTab(tab) },
-                                            icon = { Icon(tab.icon(), contentDescription = tab.label) },
-                                            label = { Text(tab.label, maxLines = 1, softWrap = false) }
+                                Column {
+                                    if (atmosphere.navBarDividerWidth > 0.dp) {
+                                        HorizontalDivider(
+                                            thickness = atmosphere.navBarDividerWidth,
+                                            color = atmosphere.navBarDividerColor
                                         )
+                                    }
+                                    NavigationBar(
+                                        containerColor = atmosphere.navBarBg
+                                    ) {
+                                        KotobaTab.entries.forEach { tab ->
+                                            NavigationBarItem(
+                                                selected = currentTab == tab,
+                                                onClick = { navigateToTab(tab) },
+                                                icon = { Icon(tab.icon(), contentDescription = tab.label) },
+                                                label = { Text(tab.label, maxLines = 1, softWrap = false) }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -670,7 +723,16 @@ fun KotobaApp(
                             onToggleBookmark = { id -> preferencesStore.toggleBookmark(id) },
                             onSpeak = ::speakJapaneseWithGuidance,
                             onRateItem = { item, rating ->
-                                scope.launch { repository.recordReview(item, rating, settings.targetRetention) }
+                                repository.recordReview(item, rating, settings.targetRetention)
+                            },
+                            onUndoReview = { receipt ->
+                                repository.undoReview(receipt)
+                            },
+                            onStartAnotherRound = lastSessionStarter?.let { starter ->
+                                {
+                                    audioPlayer.stop()
+                                    launchSession("当前阶段暂无更多可复习卡片") { starter() }
+                                }
                             },
                             onOpenShare = {
                                 audioPlayer.stop()
@@ -721,9 +783,19 @@ fun KotobaApp(
                                 wordOfTheDay = wordOfTheDay
                             )
                         }
+                        val defaultPosterStyle = remember(displayedThemeSeed, darkTheme) {
+                            when (displayedThemeSeed) {
+                                KotobaThemeSeed.WASHI_BAMBOO -> if (darkTheme) SharePosterStyle.BAMBOO_NIGHT else SharePosterStyle.WASHI
+                                KotobaThemeSeed.SAKURA_WASHI -> SharePosterStyle.SAKURA
+                                KotobaThemeSeed.AIZOME_INDIGO -> SharePosterStyle.INDIGO
+                                KotobaThemeSeed.MOMIJI_CLAY -> SharePosterStyle.MOMIJI_LACQUER
+                                KotobaThemeSeed.DYNAMIC -> if (darkTheme) SharePosterStyle.KINTSUGI_NOIR else SharePosterStyle.WASHI
+                            }
+                        }
                         ShareScreen(
                             stats = shareStats,
                             initialTemplate = tpl,
+                            initialStyle = defaultPosterStyle,
                             onShowMessage = { msg ->
                                 scope.launch {
                                     snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
@@ -733,6 +805,13 @@ fun KotobaApp(
                         )
                     }
                 }
+
+                // 120Hz GPU-accelerated Japanese Ink-Wash Curtain for smooth theme transitions
+                ThemeTransitionCurtain(
+                    targetSeed = settings.themeSeed,
+                    displayedSeed = displayedThemeSeed,
+                    onCommitSeed = { displayedThemeSeed = it }
+                )
             }
         }
     }

@@ -35,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -54,6 +55,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -66,6 +70,8 @@ import com.kotoba.app.data.content.KanaEntity
 import com.kotoba.app.data.progress.FsrsCardEntity
 import com.kotoba.app.ui.components.KanaDrawingPad
 import com.kotoba.app.ui.components.KotobaIcons
+import com.kotoba.app.ui.theme.LocalKotobaAtmosphere
+import com.kotoba.app.ui.theme.ThemeHeroArtwork
 import com.kotoba.app.ui.theme.rememberNativeAndroidFlingBehavior
 
 private val KanaTileShape = RoundedCornerShape(16.dp)
@@ -109,47 +115,10 @@ fun PathScreen(
     val totalMasteredKana = remember(allKana, fsrsMap) {
         allKana.count { (fsrsMap[it.stableId]?.stability ?: 0.0) >= 3.0 }
     }
-    val isScrolled by remember {
-        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 }
-    }
-    val topBarColor by animateColorAsState(
-        targetValue = if (isScrolled) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.background,
-        animationSpec = tween(220),
-        label = "pathTopBarColor"
-    )
-
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+        modifier = Modifier.fillMaxSize()
     ) {
-        // Unified compact header sitting snugly right below the status bar (zero wasted void!)
-        Surface(
-            color = topBarColor,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(
-                        text = "学习路线 & 五十音",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "先攻克五十音，再按 N5 → N1 逐级通关",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
+        PathScrollAwareHeader(listState = listState)
 
         val nativeFling = rememberNativeAndroidFlingBehavior()
         LazyColumn(
@@ -299,6 +268,14 @@ fun PathScreen(
         val isMastered = (fsrsMap[kana.stableId]?.stability ?: 0.0) >= 7.0
         val currentChar = if (useKatakana) kana.katakana else kana.hiragana
         val strokeSpec = if (useKatakana) kana.strokeGuideKatakana else kana.strokeGuideHiragana
+        val categoryKana = remember(allKana, selectedCategory) {
+            allKana.filter { it.category == selectedCategory }
+        }
+        val activeIndex = remember(categoryKana, kana.stableId) {
+            categoryKana.indexOfFirst { it.stableId == kana.stableId }
+        }
+        val prevKana = if (activeIndex > 0) categoryKana[activeIndex - 1] else null
+        val nextKana = if (activeIndex >= 0 && activeIndex + 1 < categoryKana.size) categoryKana[activeIndex + 1] else null
 
         ModalBottomSheet(
             onDismissRequest = { activeKana = null },
@@ -310,7 +287,7 @@ fun PathScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -319,7 +296,8 @@ fun PathScreen(
                 ) {
                     Column {
                         Text(
-                            text = "${kana.rowGroup} · 罗马音 ${kana.romaji}",
+                            text = "${kana.rowGroup} · 罗马音 ${kana.romaji}" +
+                                if (activeIndex >= 0) " · ${activeIndex + 1}/${categoryKana.size}" else "",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -363,25 +341,103 @@ fun PathScreen(
 
                 KanaDrawingPad(kanaChar = currentChar, strokeGuideSpec = strokeSpec)
 
-                Button(
-                    onClick = {
-                        onToggleKanaMaster(kana.stableId)
-                        activeKana = null
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    shape = RoundedCornerShape(50)
+                // Continuous row practice: Prev / Master Toggle / Next without closing the sheet!
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Check, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (isMastered) "取消已掌握标记" else "标记为已掌握",
-                        maxLines = 1,
-                        softWrap = false
-                    )
+                    OutlinedButton(
+                        enabled = prevKana != null,
+                        onClick = {
+                            prevKana?.let { p ->
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                activeKana = p
+                                onSpeak(p.hiragana, false)
+                            }
+                        },
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                        modifier = Modifier.height(46.dp)
+                    ) {
+                        Text("‹ 上一个", maxLines = 1, softWrap = false)
+                    }
+                    Button(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleKanaMaster(kana.stableId)
+                            if (nextKana != null && !isMastered) {
+                                activeKana = nextKana
+                                onSpeak(nextKana.hiragana, false)
+                            } else {
+                                activeKana = null
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp),
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                    ) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (isMastered) "取消掌握" else "已掌握",
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    OutlinedButton(
+                        enabled = nextKana != null,
+                        onClick = {
+                            nextKana?.let { n ->
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                activeKana = n
+                                onSpeak(n.hiragana, false)
+                            }
+                        },
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                        modifier = Modifier.height(46.dp)
+                    ) {
+                        Text("下一个 ›", maxLines = 1, softWrap = false)
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PathScrollAwareHeader(listState: androidx.compose.foundation.lazy.LazyListState) {
+    val isScrolled by remember(listState) {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 }
+    }
+    val topBarColorState = animateColorAsState(
+        targetValue = if (isScrolled) MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.94f) else Color.Transparent,
+        animationSpec = tween(200),
+        label = "pathTopBarColor"
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawBehind { drawRect(topBarColorState.value) }
+            .statusBarsPadding()
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = "学习路线 & 五十音",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "先攻克五十音，再按 N5 → N1 逐级通关",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
@@ -395,64 +451,76 @@ private fun StageCarouselCard(
     highlighted: Boolean,
     onClick: () -> Unit
 ) {
+    val atmosphere = LocalKotobaAtmosphere.current
+    val scheme = MaterialTheme.colorScheme
+    val cardBorder = if (highlighted) null else atmosphere.cardBorder(scheme)
+    val heroBrush = remember(atmosphere.heroStart, atmosphere.heroEnd) {
+        Brush.linearGradient(listOf(atmosphere.heroStart, atmosphere.heroEnd))
+    }
     Card(
         onClick = onClick,
-        modifier = Modifier.width(152.dp),
-        shape = RoundedCornerShape(22.dp),
+        modifier = Modifier.width(156.dp),
+        shape = atmosphere.cardShape,
+        border = cardBorder,
+        elevation = CardDefaults.cardElevation(defaultElevation = if (highlighted) 0.dp else atmosphere.cardElevation),
         colors = CardDefaults.cardColors(
-            containerColor = if (highlighted) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerLow
-            },
-            contentColor = if (highlighted) {
-                MaterialTheme.colorScheme.onPrimary
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            }
+            containerColor = if (highlighted) Color.Transparent else atmosphere.cardSurface(scheme),
+            contentColor = if (highlighted) Color.White else scheme.onSurface
         )
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .then(if (highlighted) Modifier.background(heroBrush) else Modifier)
         ) {
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = if (highlighted) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.18f) else MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = if (highlighted) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer
+            if (highlighted) {
+                ThemeHeroArtwork(
+                    inkColor = Color.White,
+                    modifier = Modifier.matchParentSize()
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (highlighted) Color.White.copy(alpha = 0.20f) else MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = if (highlighted) Color.White else MaterialTheme.colorScheme.onSecondaryContainer
+                ) {
+                    Text(
+                        text = badge,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        maxLines = 1
+                    )
+                }
                 Text(
-                    text = badge,
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                LinearProgressIndicator(
+                    progress = { fraction.coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(50)),
+                    color = if (highlighted) Color.White else MaterialTheme.colorScheme.primary,
+                    trackColor = if (highlighted) Color.White.copy(alpha = 0.24f) else MaterialTheme.colorScheme.surfaceContainerHighest,
+                    strokeCap = StrokeCap.Round
+                )
+                Text(
+                    text = progressText,
                     style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    color = if (highlighted) Color.White.copy(alpha = 0.88f)
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
                 )
             }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            LinearProgressIndicator(
-                progress = { fraction.coerceIn(0f, 1f) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(5.dp)
-                    .clip(RoundedCornerShape(50)),
-                color = if (highlighted) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-                trackColor = if (highlighted) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerHighest,
-                strokeCap = StrokeCap.Round
-            )
-            Text(
-                text = progressText,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (highlighted) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
         }
     }
 }
@@ -466,14 +534,18 @@ private fun KanaTileCell(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val atmosphere = LocalKotobaAtmosphere.current
+    val scheme = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
         modifier = modifier,
-        shape = KanaTileShape,
+        shape = atmosphere.tileShape,
+        border = atmosphere.cardBorder(scheme),
+        shadowElevation = if (mastered) 0.dp else atmosphere.cardElevation,
         color = if (mastered) {
-            MaterialTheme.colorScheme.primaryContainer
+            scheme.primaryContainer
         } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
+            atmosphere.cardSurface(scheme)
         }
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {

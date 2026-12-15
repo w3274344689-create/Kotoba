@@ -72,6 +72,8 @@ import com.kotoba.app.data.prefs.StudyGoal
 import com.kotoba.app.ui.components.KotobaIcons
 import com.kotoba.app.ui.components.PitchAccentText
 import com.kotoba.app.ui.theme.KotobaThemeSeed
+import com.kotoba.app.ui.theme.LocalKotobaAtmosphere
+import com.kotoba.app.ui.theme.ThemeHeroArtwork
 import com.kotoba.app.ui.theme.rememberNativeAndroidFlingBehavior
 import kotlin.math.roundToInt
 
@@ -167,11 +169,16 @@ fun TodayScreen(
     }
 
     val nativeFling = rememberNativeAndroidFlingBehavior()
+    val atmosphere = LocalKotobaAtmosphere.current
+    val scheme = MaterialTheme.colorScheme
+    val cardShape = atmosphere.cardShape
+    val cardBorder = atmosphere.cardBorder(scheme)
+    val cardSurface = atmosphere.cardSurface(scheme)
+    val cardElevation = CardDefaults.cardElevation(defaultElevation = atmosphere.cardElevation)
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding(),
         flingBehavior = nativeFling,
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 24.dp),
@@ -289,36 +296,33 @@ fun TodayScreen(
             }
         }
 
-        // 2. Clear Guided Primary Task Hero Card
+        // 2. Clear Guided Primary Task Hero Card (Bespoke Atmosphere Artwork & Geometry!)
         item(key = "hero", contentType = "hero") {
-            val heroStart = MaterialTheme.colorScheme.primary
-            val heroEnd = heroStart.copy(alpha = 0.88f)
-            val heroBrush = remember(heroStart, heroEnd) {
-                Brush.linearGradient(colors = listOf(heroStart, heroEnd))
+            val heroBrush = remember(atmosphere.heroStart, atmosphere.heroEnd) {
+                Brush.linearGradient(colors = listOf(atmosphere.heroStart, atmosphere.heroEnd))
             }
-            val heroText = MaterialTheme.colorScheme.onPrimary
-            val heroCtaBg = MaterialTheme.colorScheme.surfaceContainerLowest
-            val heroCtaFg = MaterialTheme.colorScheme.primary
+            val heroText = Color.White
+            val heroAccent = atmosphere.heroAccent
+            val heroCtaBg = atmosphere.heroCtaBg
+            val heroCtaFg = atmosphere.heroCtaFg
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(HeroShape28)
+                    .clip(atmosphere.heroShape)
                     .background(heroBrush)
             ) {
-                Canvas(modifier = Modifier.matchParentSize()) {
-                    val arcColor = heroText.copy(alpha = 0.08f)
-                    val cx = size.width * 0.90f
-                    val cy = size.height * 0.16f
-                    drawCircle(color = arcColor, radius = size.minDimension * 0.60f, center = Offset(cx, cy), style = Stroke(width = 1.5.dp.toPx()))
-                    drawCircle(color = arcColor, radius = size.minDimension * 0.42f, center = Offset(cx, cy), style = Stroke(width = 1.5.dp.toPx()))
-                }
+                ThemeHeroArtwork(
+                    inkColor = heroText,
+                    modifier = Modifier.matchParentSize()
+                )
 
                 Text(
-                    text = "言",
-                    fontSize = 110.sp,
+                    text = atmosphere.watermarkKanji,
+                    fontFamily = atmosphere.titleFontFamily,
+                    fontSize = 112.sp,
                     fontWeight = FontWeight.Bold,
-                    color = heroText.copy(alpha = 0.07f),
+                    color = heroAccent.copy(alpha = 0.11f),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(end = 10.dp)
@@ -340,9 +344,9 @@ fun TodayScreen(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = heroEyebrow,
+                                text = "${atmosphere.vibeTagline} · $heroEyebrow",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = heroText.copy(alpha = 0.86f),
+                                color = heroAccent.copy(alpha = 0.92f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -352,6 +356,7 @@ fun TodayScreen(
                             ) {
                                 Text(
                                     text = "$queueCount",
+                                    fontFamily = atmosphere.titleFontFamily,
                                     fontSize = 42.sp,
                                     lineHeight = 44.sp,
                                     fontWeight = FontWeight.Bold,
@@ -376,7 +381,7 @@ fun TodayScreen(
 
                         DailyProgressRing(
                             progressState = animatedDailyProgressState,
-                            heroText = heroText
+                            heroText = heroAccent
                         )
                     }
 
@@ -388,7 +393,7 @@ fun TodayScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp),
-                        shape = PillShape,
+                        shape = atmosphere.ctaShape,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = heroCtaBg,
                             contentColor = heroCtaFg
@@ -411,8 +416,8 @@ fun TodayScreen(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             showStagePicker = true
                         },
-                        shape = PillShape,
-                        color = heroText.copy(alpha = 0.14f),
+                        shape = atmosphere.ctaShape,
+                        color = heroAccent.copy(alpha = 0.14f),
                         contentColor = heroText
                     ) {
                         Row(
@@ -447,11 +452,22 @@ fun TodayScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "学习入口",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = atmosphere.sectionOrnament,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "学习入口",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
                 Text(
                     text = "五十音 → 词库 → 歌词跟唱",
                     style = MaterialTheme.typography.labelMedium,
@@ -469,16 +485,22 @@ fun TodayScreen(
                 Card(
                     onClick = onOpenKanaPath,
                     modifier = Modifier.weight(1f),
-                    shape = CardShape24,
+                    shape = cardShape,
+                    border = cardBorder,
+                    elevation = cardElevation,
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        containerColor = if (atmosphere.seed == KotobaThemeSeed.AIZOME_INDIGO || atmosphere.seed == KotobaThemeSeed.MOMIJI_CLAY) {
+                            cardSurface
+                        } else {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        },
                         contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                     )
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(15.dp),
+                            .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
@@ -487,8 +509,13 @@ fun TodayScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Surface(
-                                shape = BadgeShape14,
-                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                shape = atmosphere.badgeShape,
+                                color = if (atmosphere.seed == KotobaThemeSeed.AIZOME_INDIGO) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLowest
+                                },
+                                border = if (atmosphere.seed == KotobaThemeSeed.AIZOME_INDIGO) cardBorder else null,
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -530,16 +557,22 @@ fun TodayScreen(
                 Card(
                     onClick = onOpenLyricsStudio,
                     modifier = Modifier.weight(1f),
-                    shape = CardShape24,
+                    shape = cardShape,
+                    border = cardBorder,
+                    elevation = cardElevation,
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        containerColor = if (atmosphere.seed == KotobaThemeSeed.AIZOME_INDIGO || atmosphere.seed == KotobaThemeSeed.MOMIJI_CLAY) {
+                            cardSurface
+                        } else {
+                            MaterialTheme.colorScheme.tertiaryContainer
+                        },
                         contentColor = MaterialTheme.colorScheme.onTertiaryContainer
                     )
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(15.dp),
+                            .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
@@ -548,8 +581,13 @@ fun TodayScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Surface(
-                                shape = BadgeShape14,
-                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                shape = atmosphere.badgeShape,
+                                color = if (atmosphere.seed == KotobaThemeSeed.AIZOME_INDIGO) {
+                                    MaterialTheme.colorScheme.tertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLowest
+                                },
+                                border = if (atmosphere.seed == KotobaThemeSeed.AIZOME_INDIGO) cardBorder else null,
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -595,29 +633,31 @@ fun TodayScreen(
                 Card(
                     onClick = onOpenVocabLibrary,
                     modifier = Modifier.weight(1f),
-                    shape = CardShape20,
+                    shape = cardShape,
+                    border = cardBorder,
+                    elevation = cardElevation,
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                        containerColor = cardSurface
                     )
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            .padding(horizontal = 12.dp, vertical = 13.dp),
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Surface(
-                            shape = BadgeShape14,
+                            shape = atmosphere.badgeShape,
                             color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(34.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     KotobaIcons.GridModules,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                         }
@@ -626,13 +666,15 @@ fun TodayScreen(
                                 text = "全量词库",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "N5–N1 · ${summary.totalVocabCount} 词",
+                                text = "N5–N1 · ${summary.totalVocabCount}词",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -643,29 +685,31 @@ fun TodayScreen(
                 Card(
                     onClick = if (hasBookmarks) onStartBookmarkSession else onStartKanaQuiz,
                     modifier = Modifier.weight(1f),
-                    shape = CardShape20,
+                    shape = cardShape,
+                    border = cardBorder,
+                    elevation = cardElevation,
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                        containerColor = cardSurface
                     )
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            .padding(horizontal = 12.dp, vertical = 13.dp),
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Surface(
-                            shape = BadgeShape14,
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            modifier = Modifier.size(36.dp)
+                            shape = atmosphere.badgeShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.size(34.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     if (hasBookmarks) KotobaIcons.StarFilled else KotobaIcons.VolumeUp,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                         }
@@ -674,13 +718,15 @@ fun TodayScreen(
                                 text = if (hasBookmarks) "生词本复习" else "假名听辨测",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (hasBookmarks) "${bookmarkedIds.size} 词待巩固" else "8 题 · 听音辨形",
+                                text = if (hasBookmarks) "${bookmarkedIds.size} 词待巩固" else "8 题听音热身",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -694,9 +740,11 @@ fun TodayScreen(
                 val isStarred = wordOfTheDay.stableId in bookmarkedIds
                 Card(
                     onClick = { showWotdDetail = true },
-                    shape = CardShape24,
+                    shape = cardShape,
+                    border = cardBorder,
+                    elevation = cardElevation,
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                        containerColor = cardSurface
                     )
                 ) {
                     Column(
@@ -820,11 +868,22 @@ fun TodayScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "按场景背词",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = atmosphere.sectionOrnament,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "按场景背词",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
                 Text(
                     text = "18 生活场景 × 7 词性",
                     style = MaterialTheme.typography.labelMedium,
@@ -840,9 +899,11 @@ fun TodayScreen(
         ) { group ->
             Card(
                 onClick = { onOpenGroup(group) },
-                shape = CardShape20,
+                shape = cardShape,
+                border = cardBorder,
+                elevation = cardElevation,
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    containerColor = cardSurface
                 )
             ) {
                 Row(
@@ -853,8 +914,8 @@ fun TodayScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        shape = BadgeShape14,
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        shape = atmosphere.badgeShape,
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
                         modifier = Modifier.size(42.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {

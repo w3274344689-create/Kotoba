@@ -1,5 +1,6 @@
 package com.kotoba.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,10 +37,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -52,6 +57,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,6 +66,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,9 +75,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kotoba.app.data.repository.ReviewRecordReceipt
 import com.kotoba.app.domain.fsrs.FsrsScheduler
 import com.kotoba.app.domain.fsrs.ReviewRating
 import com.kotoba.app.domain.recall.ActiveRecallEngine
@@ -78,8 +87,19 @@ import com.kotoba.app.domain.recall.RecallItem
 import com.kotoba.app.domain.recall.RecallMode
 import com.kotoba.app.ui.components.KotobaIcons
 import com.kotoba.app.ui.components.PitchAccentText
+import com.kotoba.app.ui.theme.KotobaAtmosphericBackdrop
 import com.kotoba.app.ui.theme.KotobaMotion
+import com.kotoba.app.ui.theme.LocalKotobaAtmosphere
 import com.kotoba.app.ui.theme.rememberNativeAndroidFlingBehavior
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+
+private data class UndoSessionStep(
+    val previousIndex: Int,
+    val cardId: String,
+    val receiptDeferred: CompletableDeferred<ReviewRecordReceipt>,
+    val appendedRequeue: Boolean
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -93,21 +113,31 @@ fun SessionScreen(
     recallEngine: ActiveRecallEngine,
     onToggleBookmark: (String) -> Unit,
     onSpeak: (String, Boolean) -> Unit,
-    onRateItem: (RecallItem, ReviewRating) -> Unit,
+    onRateItem: suspend (RecallItem, ReviewRating) -> ReviewRecordReceipt,
+    onUndoReview: suspend (ReviewRecordReceipt) -> Unit,
+    onStartAnotherRound: (() -> Unit)? = null,
     onOpenShare: () -> Unit,
     onClose: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     val sessionQueue = remember(items) { mutableStateListOf<RecallItem>().apply { addAll(items) } }
     val requeueCounts = remember(items) { mutableStateMapOf<String, Int>() }
+    val undoStack = remember(items) { mutableStateListOf<UndoSessionStep>() }
     var currentIndex by remember(items) { mutableIntStateOf(0) }
-    var isRevealed by remember(currentIndex) { mutableStateOf(false) }
-    var typedInput by remember(currentIndex) { mutableStateOf("") }
-    var selectedChoice by remember(currentIndex) { mutableStateOf<String?>(null) }
-    var typedCorrect by remember(currentIndex) { mutableStateOf<Boolean?>(null) }
-    var requeuedBanner by remember { mutableStateOf<String?>(null) }
+    var isRevealed by remember(items, currentIndex) { mutableStateOf(false) }
+    var typedInput by remember(items, currentIndex) { mutableStateOf("") }
+    var selectedChoice by remember(items, currentIndex) { mutableStateOf<String?>(null) }
+    var typedCorrect by remember(items, currentIndex) { mutableStateOf<Boolean?>(null) }
+    var requeuedBanner by remember(items) { mutableStateOf<String?>(null) }
+    var showExitConfirm by remember { mutableStateOf(false) }
 
     val totalCount = sessionQueue.size
+    val isMidSession = currentIndex in 1 until totalCount
+
+    BackHandler(enabled = isMidSession) {
+        showExitConfirm = true
+    }
     val targetProgress = if (totalCount > 0) {
         (currentIndex.toFloat() / totalCount).coerceIn(0f, 1f)
     } else 1f
@@ -117,11 +147,18 @@ fun SessionScreen(
         label = "sessionProgress"
     )
     val activeItem = sessionQueue.getOrNull(currentIndex)
+    val atmosphere = LocalKotobaAtmosphere.current
+    val scheme = MaterialTheme.colorScheme
+    val cardBorder = atmosphere.cardBorder(scheme)
+    val cardSurface = atmosphere.cardSurface(scheme)
+    val cardElevation = CardDefaults.cardElevation(defaultElevation = atmosphere.cardElevation)
 
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background
     ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+        KotobaAtmosphericBackdrop()
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -136,8 +173,36 @@ fun SessionScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                IconButton(onClick = onClose) {
+                IconButton(
+                    onClick = {
+                        if (isMidSession) showExitConfirm = true else onClose()
+                    }
+                ) {
                     Icon(Icons.Rounded.Close, contentDescription = "退出复习")
+                }
+                if (undoStack.isNotEmpty() && currentIndex > 0) {
+                    IconButton(
+                        onClick = {
+                            val step = undoStack.removeAt(undoStack.lastIndex)
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (step.appendedRequeue && sessionQueue.size > items.size) {
+                                sessionQueue.removeAt(sessionQueue.lastIndex)
+                                val prevCount = (requeueCounts[step.cardId] ?: 1) - 1
+                                if (prevCount <= 0) requeueCounts.remove(step.cardId) else requeueCounts[step.cardId] = prevCount
+                            }
+                            scope.launch {
+                                runCatching { onUndoReview(step.receiptDeferred.await()) }
+                            }
+                            requeuedBanner = "已撤回上一题评分，可重新作答"
+                            currentIndex = step.previousIndex
+                        }
+                    ) {
+                        Icon(
+                            KotobaIcons.Undo,
+                            contentDescription = "撤回上一题",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
                 LinearProgressIndicator(
                     progress = { animatedProgress },
@@ -242,27 +307,42 @@ fun SessionScreen(
                             textAlign = TextAlign.Center
                         )
                         Spacer(Modifier.height(28.dp))
+                        if (onStartAnotherRound != null) {
+                            Button(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onStartAnotherRound()
+                                },
+                                shape = atmosphere.ctaShape,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                            ) {
+                                Text("再来一轮", fontWeight = FontWeight.Bold)
+                            }
+                            Spacer(Modifier.height(10.dp))
+                        }
                         FilledTonalButton(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onOpenShare()
                             },
-                            shape = RoundedCornerShape(50),
+                            shape = atmosphere.ctaShape,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(50.dp)
+                                .height(48.dp)
                         ) {
                             Icon(KotobaIcons.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("生成今日学习海报分享")
                         }
                         Spacer(Modifier.height(10.dp))
-                        Button(
+                        OutlinedButton(
                             onClick = onClose,
-                            shape = RoundedCornerShape(50),
+                            shape = atmosphere.ctaShape,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(50.dp)
+                                .height(46.dp)
                         ) {
                             Text("返回主页")
                         }
@@ -334,9 +414,11 @@ fun SessionScreen(
                         }
 
                         Card(
-                            shape = RoundedCornerShape(28.dp),
+                            shape = atmosphere.heroShape,
+                            border = cardBorder,
+                            elevation = cardElevation,
                             colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                                containerColor = cardSurface
                             )
                         ) {
                             Column(
@@ -410,7 +492,8 @@ fun SessionScreen(
                                                     }
                                                 },
                                                 modifier = Modifier.weight(1f),
-                                                shape = RoundedCornerShape(20.dp),
+                                                shape = atmosphere.cardShape,
+                                                border = cardBorder,
                                                 colors = CardDefaults.cardColors(containerColor = containerColor)
                                             ) {
                                                 Text(
@@ -430,12 +513,22 @@ fun SessionScreen(
 
                             RecallMode.L3_ACTIVE_TYPING -> {
                                 if (!isRevealed) {
+                                    val submitTyping = {
+                                        if (!isRevealed) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            typedCorrect = recallEngine.checkTypedAnswer(typedInput, item)
+                                            isRevealed = true
+                                            onSpeak(item.speakText, false)
+                                        }
+                                    }
                                     OutlinedTextField(
                                         value = typedInput,
                                         onValueChange = { typedInput = it },
                                         modifier = Modifier.fillMaxWidth(),
                                         placeholder = { Text("输入平假名或罗马音（如 ${item.romaji.take(2)}...）", maxLines = 1) },
                                         singleLine = true,
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                        keyboardActions = KeyboardActions(onDone = { submitTyping() }),
                                         shape = RoundedCornerShape(18.dp)
                                     )
                                     Row(
@@ -443,12 +536,7 @@ fun SessionScreen(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Button(
-                                            onClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                typedCorrect = recallEngine.checkTypedAnswer(typedInput, item)
-                                                isRevealed = true
-                                                onSpeak(item.speakText, false)
-                                            },
+                                            onClick = { submitTyping() },
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .height(48.dp),
@@ -497,11 +585,12 @@ fun SessionScreen(
                             exit = fadeOut(tween(150)) + shrinkVertically(tween(200))
                         ) {
                             Card(
-                                shape = RoundedCornerShape(24.dp),
+                                shape = atmosphere.cardShape,
+                                elevation = cardElevation,
                                 colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                                    containerColor = cardSurface
                                 ),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                                border = cardBorder ?: BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                             ) {
                                 Column(
                                     modifier = Modifier
@@ -536,6 +625,44 @@ fun SessionScreen(
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold
                                     )
+                                    // Post-reveal listening toolbar: normal / slow 0.7x / full example sentence
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        FilledTonalButton(
+                                            onClick = { onSpeak(item.speakText, false) },
+                                            shape = RoundedCornerShape(50),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                            modifier = Modifier.height(34.dp)
+                                        ) {
+                                            Icon(KotobaIcons.VolumeUp, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("常速", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                                        }
+                                        FilledTonalButton(
+                                            onClick = { onSpeak(item.speakText, true) },
+                                            shape = RoundedCornerShape(50),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                            modifier = Modifier.height(34.dp)
+                                        ) {
+                                            Icon(KotobaIcons.SlowSpeed, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("慢速 0.7x", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                                        }
+                                        if (item.fullSentence.isNotBlank()) {
+                                            FilledTonalButton(
+                                                onClick = { onSpeak(item.fullSentence, false) },
+                                                shape = RoundedCornerShape(50),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                                modifier = Modifier.height(34.dp)
+                                            ) {
+                                                Icon(KotobaIcons.VolumeUp, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("读例句", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                                            }
+                                        }
+                                    }
                                     if (item.conjugations.isNotEmpty()) {
                                         FlowRow(
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -606,7 +733,8 @@ fun SessionScreen(
                                 Card(
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onRateItem(item, rating)
+                                        val ratedIndex = currentIndex
+                                        var appendedRequeue = false
                                         if (rating == ReviewRating.AGAIN) {
                                             val count = requeueCounts[item.cardId] ?: 0
                                             if (count < 2) {
@@ -614,16 +742,31 @@ fun SessionScreen(
                                                 val updatedCard = preview?.updatedCard ?: item.fsrsCard
                                                 sessionQueue.add(item.copy(fsrsCard = updatedCard))
                                                 requeuedBanner = "「${item.kanji.ifBlank { item.reading }}」已加入本轮末尾回炉巩固"
+                                                appendedRequeue = true
                                             } else {
                                                 requeuedBanner = null
                                             }
                                         } else {
                                             requeuedBanner = null
                                         }
+                                        val receiptDeferred = CompletableDeferred<ReviewRecordReceipt>()
+                                        undoStack.add(
+                                            UndoSessionStep(
+                                                previousIndex = ratedIndex,
+                                                cardId = item.cardId,
+                                                receiptDeferred = receiptDeferred,
+                                                appendedRequeue = appendedRequeue
+                                            )
+                                        )
+                                        scope.launch {
+                                            runCatching { onRateItem(item, rating) }
+                                                .onSuccess { receiptDeferred.complete(it) }
+                                                .onFailure { receiptDeferred.completeExceptionally(it) }
+                                        }
                                         currentIndex += 1
                                     },
                                     modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(18.dp),
+                                    shape = atmosphere.tileShape,
                                     colors = CardDefaults.cardColors(containerColor = bg)
                                 ) {
                                     Column(
@@ -650,6 +793,31 @@ fun SessionScreen(
                     }
                 }
             }
+        }
+        if (showExitConfirm) {
+            AlertDialog(
+                onDismissRequest = { showExitConfirm = false },
+                title = { Text("退出当前复习？") },
+                text = {
+                    Text("已完成的 $currentIndex 题记忆进度均已实时保存，退出后可随时继续下一轮。")
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showExitConfirm = false
+                            onClose()
+                        }
+                    ) {
+                        Text("确认退出")
+                    }
+                },
+                dismissButton = {
+                    Button(onClick = { showExitConfirm = false }) {
+                        Text("继续背词")
+                    }
+                }
+            )
+        }
         }
     }
 }

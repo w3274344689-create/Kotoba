@@ -98,6 +98,12 @@ interface ContentDao {
     @Query("SELECT * FROM vocab_entries WHERE enrich_status = 'curated' ORDER BY stable_id ASC LIMIT 1 OFFSET :offset")
     suspend fun getCuratedWordAt(offset: Int): VocabEntity?
 
+    @Query("SELECT COUNT(*) FROM vocab_entries WHERE jlpt_level = :level AND example_ja != ''")
+    suspend fun countExampleVocabByLevel(level: Int): Int
+
+    @Query("SELECT * FROM vocab_entries WHERE jlpt_level = :level AND example_ja != '' ORDER BY stable_id ASC LIMIT 1 OFFSET :offset")
+    suspend fun getExampleVocabByLevelAt(level: Int, offset: Int): VocabEntity?
+
     @Query("SELECT * FROM study_groups WHERE dimension = :dimension ORDER BY sort_order ASC")
     fun observeGroupsByDimension(dimension: String): Flow<List<StudyGroupEntity>>
 }

@@ -74,6 +74,7 @@ import com.kotoba.app.ui.share.SharePosterRenderer
 import com.kotoba.app.ui.share.SharePosterStyle
 import com.kotoba.app.ui.share.ShareStatsData
 import com.kotoba.app.ui.share.ShareTemplate
+import com.kotoba.app.ui.theme.KotobaAtmosphericBackdrop
 import com.kotoba.app.ui.theme.rememberNativeAndroidFlingBehavior
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -87,6 +88,7 @@ import java.util.Locale
 fun ShareScreen(
     stats: ShareStatsData,
     initialTemplate: ShareTemplate = ShareTemplate.DAILY,
+    initialStyle: SharePosterStyle = SharePosterStyle.WASHI,
     onShowMessage: (String) -> Unit,
     onClose: () -> Unit
 ) {
@@ -95,7 +97,7 @@ fun ShareScreen(
     val scope = rememberCoroutineScope()
 
     var selectedTemplate by remember(initialTemplate) { mutableStateOf(initialTemplate) }
-    var selectedStyle by remember { mutableStateOf(SharePosterStyle.WASHI) }
+    var selectedStyle by remember(initialStyle) { mutableStateOf(initialStyle) }
     var includeWordOfDay by remember { mutableStateOf(true) }
     var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var isBusy by remember { mutableStateOf(false) }
@@ -147,6 +149,7 @@ fun ShareScreen(
         color = MaterialTheme.colorScheme.background
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
+        KotobaAtmosphericBackdrop()
         Column(
             modifier = Modifier
                 .fillMaxSize()

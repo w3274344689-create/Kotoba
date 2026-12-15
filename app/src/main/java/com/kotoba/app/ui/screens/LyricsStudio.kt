@@ -3,10 +3,13 @@ package com.kotoba.app.ui.screens
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -55,6 +59,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -88,11 +93,13 @@ import com.kotoba.app.domain.lyrics.SavedSong
 import com.kotoba.app.domain.lyrics.SongAudioController
 import com.kotoba.app.domain.lyrics.SongPlaybackState
 import com.kotoba.app.ui.components.KotobaIcons
+import com.kotoba.app.ui.theme.LocalKotobaAtmosphere
 import com.kotoba.app.ui.theme.rememberNativeAndroidFlingBehavior
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+import kotlin.math.abs
 private enum class LyricsStudyMode(val label: String) {
     READ("精读注音"),
     CLOZE("挖空跟练"),
@@ -101,6 +108,56 @@ private enum class LyricsStudyMode(val label: String) {
 
 private val LyricsCardShape = RoundedCornerShape(22.dp)
 private val LyricsPillShape = RoundedCornerShape(50)
+
+private const val AUTO_FOLLOW_PAUSE_MS = 3500L
+
+/**
+ * Music-player style auto-follow: while local audio plays, the active lyric line glides to the
+ * vertical center of the viewport. Pauses for [AUTO_FOLLOW_PAUSE_MS] whenever the user touches or
+ * flings the list so it never fights the finger, then resumes on the next line change.
+ */
+@Composable
+private fun AutoFollowActiveLyric(
+    listState: LazyListState,
+    activeLineIndex: Int,
+    isPlaying: Boolean,
+    enabled: Boolean,
+    headerItemCount: Int
+) {
+    val userDragging by listState.interactionSource.collectIsDraggedAsState()
+    var lastUserTouchMs by remember { mutableLongStateOf(0L) }
+    var wasDragging by remember { mutableStateOf(false) }
+
+    LaunchedEffect(userDragging) {
+        if (userDragging || wasDragging) {
+            lastUserTouchMs = SystemClock.elapsedRealtime()
+        }
+        wasDragging = userDragging
+    }
+
+    LaunchedEffect(listState, activeLineIndex, isPlaying, enabled) {
+        if (!enabled || !isPlaying || activeLineIndex < 0) return@LaunchedEffect
+        if (userDragging) return@LaunchedEffect
+        if (SystemClock.elapsedRealtime() - lastUserTouchMs < AUTO_FOLLOW_PAUSE_MS) return@LaunchedEffect
+
+        val target = activeLineIndex + headerItemCount
+        runCatching {
+            // Step 1: make sure the target item is composed/visible
+            if (listState.layoutInfo.visibleItemsInfo.none { it.index == target }) {
+                listState.animateScrollToItem(target)
+            }
+            // Step 2: glide so the active line sits at the viewport center
+            val info = listState.layoutInfo
+            val item = info.visibleItemsInfo.firstOrNull { it.index == target } ?: return@runCatching
+            val viewportHeight = info.viewportEndOffset - info.viewportStartOffset
+            val itemCenter = item.offset + item.size / 2f
+            val delta = itemCenter - viewportHeight / 2f
+            if (abs(delta) > 24f) {
+                listState.animateScrollBy(delta)
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -150,6 +207,10 @@ fun LyricsLibraryView(
     }
 
     val nativeFling = rememberNativeAndroidFlingBehavior()
+    val atmosphere = LocalKotobaAtmosphere.current
+    val scheme = MaterialTheme.colorScheme
+    val cardBorder = atmosphere.cardBorder(scheme)
+    val cardSurface = atmosphere.cardSurface(scheme)
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         flingBehavior = nativeFling,
@@ -159,7 +220,8 @@ fun LyricsLibraryView(
         // Hero intro + Import Actions
         item(key = "lyrics_hero", contentType = "hero") {
             Card(
-                shape = LyricsCardShape,
+                shape = atmosphere.cardShape,
+                border = cardBorder,
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -249,9 +311,10 @@ fun LyricsLibraryView(
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onOpenSong(song)
                 },
-                shape = LyricsCardShape,
+                shape = atmosphere.cardShape,
+                border = cardBorder,
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    containerColor = cardSurface
                 )
             ) {
                 Row(
@@ -262,7 +325,7 @@ fun LyricsLibraryView(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = atmosphere.badgeShape,
                         color = MaterialTheme.colorScheme.secondaryContainer,
                         modifier = Modifier.size(44.dp)
                     ) {
@@ -496,11 +559,15 @@ fun LyricsSongStudyView(
     }
 
     val readListState = rememberLazyListState()
-    LaunchedEffect(activeLineIndex, playback.isPlaying, studyMode) {
-        if (playback.isPlaying && activeLineIndex >= 0 && studyMode == LyricsStudyMode.READ) {
-            runCatching { readListState.animateScrollToItem((activeLineIndex - 1).coerceAtLeast(0)) }
-        }
-    }
+    val clozeListState = rememberLazyListState()
+    val activeListState = if (studyMode == LyricsStudyMode.CLOZE) clozeListState else readListState
+    AutoFollowActiveLyric(
+        listState = activeListState,
+        activeLineIndex = activeLineIndex,
+        isPlaying = playback.isPlaying,
+        enabled = studyMode == LyricsStudyMode.READ || studyMode == LyricsStudyMode.CLOZE,
+        headerItemCount = 1
+    )
 
     val uniqueCount = analyzedSong?.uniqueVocab?.size ?: 0
 
@@ -586,13 +653,19 @@ fun LyricsSongStudyView(
         val isSongFullyOffline = songAudioTexts.isNotEmpty() && cachedSongClips >= songAudioTexts.size
         val isDownloadingThisSong = activeDownload?.packKey == songPackKey
 
+        val studyAtmosphere = LocalKotobaAtmosphere.current
+        val studyScheme = MaterialTheme.colorScheme
+        val studyCardBorder = studyAtmosphere.cardBorder(studyScheme)
+        val studyCardSurface = studyAtmosphere.cardSurface(studyScheme)
+
         if (songAudioTexts.isNotEmpty() && studyMode != LyricsStudyMode.VOCAB) {
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = studyAtmosphere.cardShape,
+                border = studyCardBorder,
                 color = if (isSongFullyOffline) {
                     MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
                 } else {
-                    MaterialTheme.colorScheme.surfaceContainerLow
+                    studyCardSurface
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -816,6 +889,7 @@ fun LyricsSongStudyView(
                 val revealedCount = revealedClozeKeys.values.count { it }
 
                 LazyColumn(
+                    state = clozeListState,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
@@ -870,9 +944,10 @@ fun LyricsSongStudyView(
                         contentType = { "lyric_cloze_line" }
                     ) { analyzedLine ->
                         Card(
-                            shape = LyricsCardShape,
+                            shape = studyAtmosphere.cardShape,
+                            border = studyCardBorder,
                             colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                                containerColor = studyCardSurface
                             )
                         ) {
                             Column(
@@ -991,9 +1066,10 @@ fun LyricsSongStudyView(
                 ) {
                     item(key = "song_vocab_summary", contentType = "summary") {
                         Card(
-                            shape = LyricsCardShape,
+                            shape = studyAtmosphere.cardShape,
+                            border = studyCardBorder,
                             colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                                containerColor = studyCardSurface
                             )
                         ) {
                             Column(
@@ -1271,14 +1347,17 @@ private fun LyricReadCard(
     onSpeakLine: () -> Unit,
     onClickWord: (String) -> Unit
 ) {
+    val atmosphere = LocalKotobaAtmosphere.current
+    val scheme = MaterialTheme.colorScheme
     val bgColor = when {
-        isLooped -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f)
-        isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-        else -> MaterialTheme.colorScheme.surfaceContainerLow
+        isLooped -> scheme.tertiaryContainer.copy(alpha = 0.65f)
+        isActive -> scheme.primaryContainer.copy(alpha = 0.55f)
+        else -> atmosphere.cardSurface(scheme)
     }
 
     Card(
-        shape = LyricsCardShape,
+        shape = atmosphere.cardShape,
+        border = atmosphere.cardBorder(scheme),
         colors = CardDefaults.cardColors(containerColor = bgColor)
     ) {
         Column(

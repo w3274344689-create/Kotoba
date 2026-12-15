@@ -20,9 +20,12 @@ import com.kotoba.app.domain.fsrs.FsrsCard
 import com.kotoba.app.domain.fsrs.FsrsScheduler
 import com.kotoba.app.domain.fsrs.ReviewRating
 import com.kotoba.app.domain.fsrs.SchedulingOption
+import com.kotoba.app.domain.fsrs.WeakWordsSelector
 import com.kotoba.app.domain.lyrics.LyricsAnalyzer
 import com.kotoba.app.domain.lyrics.VocabLexiconLite
 import com.kotoba.app.domain.recall.ActiveRecallEngine
+import com.kotoba.app.domain.recall.KanaPacingPlan
+import com.kotoba.app.domain.recall.KanaPacingPlanner
 import com.kotoba.app.domain.recall.RecallItem
 import com.kotoba.app.domain.recall.RecallMode
 import com.kotoba.app.ui.theme.KotobaThemeSeed
@@ -37,6 +40,13 @@ data class BackupImportResult(
     val cardsRestored: Int,
     val logsRestored: Int,
     val bookmarksRestored: Int
+)
+
+data class ReviewRecordReceipt(
+    val cardId: String,
+    val previousEntity: FsrsCardEntity?,
+    val insertedLogId: Long,
+    val option: SchedulingOption
 )
 
 class KotobaRepository(
@@ -91,16 +101,42 @@ class KotobaRepository(
             else contentDao.getVocabByIds(bookmarkedIds.toList()).sortedByDescending { it.jlptLevel }
         }
 
+    suspend fun getWeakVocab(): List<VocabEntity> = withContext(Dispatchers.IO) {
+        val weakIds = WeakWordsSelector.selectWeakVocabIds(progressDao.getAllStates())
+        if (weakIds.isEmpty()) return@withContext emptyList()
+        val byId = contentDao.getVocabByIds(weakIds).associateBy { it.stableId }
+        weakIds.mapNotNull { byId[it] }
+    }
+
+    suspend fun buildWeakWordsSession(maxItems: Int = 20): List<RecallItem> =
+        withContext(Dispatchers.IO) {
+            val allStates = progressDao.getAllStates()
+            val weakIds = WeakWordsSelector.selectWeakVocabIds(allStates)
+            if (weakIds.isEmpty()) return@withContext emptyList()
+            val statesMap = allStates.associateBy { it.cardId }
+            val byId = contentDao.getVocabByIds(weakIds).associateBy { it.stableId }
+            val pool = weakIds.mapNotNull { byId[it] }
+            buildVocabSessionFromPool(pool, statesMap, maxItems)
+        }
+
     suspend fun searchVocab(query: String): List<VocabEntity> =
         withContext(Dispatchers.IO) {
             if (query.isBlank()) emptyList() else contentDao.searchVocab(query.trim())
         }
 
-    suspend fun getWordOfTheDay(seedOffset: Int = 0): VocabEntity? = withContext(Dispatchers.IO) {
-        val daySeed = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
-        val offset = ((daySeed * 17 + seedOffset * 23) % 600 + 600) % 600
-        contentDao.getCuratedWordAt(offset) ?: contentDao.getCuratedWordAt(0)
-    }
+    suspend fun getWordOfTheDay(seedOffset: Int = 0, jlptLevel: Int? = null): VocabEntity? =
+        withContext(Dispatchers.IO) {
+            val daySeed = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
+            if (jlptLevel != null) {
+                val total = contentDao.countExampleVocabByLevel(jlptLevel)
+                if (total > 0) {
+                    val offset = ((daySeed * 17 + seedOffset * 23) % total + total) % total
+                    contentDao.getExampleVocabByLevelAt(jlptLevel, offset)?.let { return@withContext it }
+                }
+            }
+            val offset = ((daySeed * 17 + seedOffset * 23) % 600 + 600) % 600
+            contentDao.getCuratedWordAt(offset) ?: contentDao.getCuratedWordAt(0)
+        }
 
     /**
      * Fast on-demand daily session builder respecting the user's [studyGoal] & [maxItems].
@@ -114,6 +150,15 @@ class KotobaRepository(
         val statesMap = progressDao.getAllStates().associateBy { it.cardId }
         val kanaById = allKana.associateBy { it.stableId }
         val queue = mutableListOf<RecallItem>()
+
+        // Batched distractor prefetch: one SQL query per POS code instead of one per card
+        val distractorPool = HashMap<String, List<VocabEntity>>()
+        suspend fun distractorsFor(vocab: VocabEntity): List<VocabEntity> {
+            val pool = distractorPool.getOrPut(vocab.posCode) {
+                contentDao.getRandomDistractorsByPos(vocab.posCode, 40)
+            }
+            return pool.filter { it.stableId != vocab.stableId }.shuffled().take(10)
+        }
 
         // 1. Due cards first (always prioritized across all studied material)
         val dueStates = statesMap.values
@@ -134,22 +179,49 @@ class KotobaRepository(
                 queue += recallEngine.buildKanaQuestion(kana, allKana, domainCard)
             } else {
                 val vocab = dueVocabMap[state.cardId] ?: continue
-                val distractors = contentDao.getRandomDistractorsByPos(vocab.posCode, 10)
-                queue += recallEngine.buildVocabQuestion(vocab, distractors, domainCard)
+                queue += recallEngine.buildVocabQuestion(vocab, distractorsFor(vocab), domainCard)
             }
         }
 
-        // 2. If user's study goal starts from Kana, introduce up to 4 new Kana
-        if (studyGoal == StudyGoal.KANA_AND_N5 && queue.size < maxItems) {
-            val newKana = allKana.filter { it.stableId !in statesMap }.take(4)
-            for (kana in newKana) {
-                if (queue.size >= maxItems) break
-                val freshCard = FsrsCard(cardId = kana.stableId, cardType = "KANA")
-                queue += recallEngine.buildKanaQuestion(kana, allKana, freshCard)
+        // 2. Beginner pacing: conquer seion row by row first, then blend N5 vocab smoothly
+        var newVocabQuota = Int.MAX_VALUE
+        if (studyGoal == StudyGoal.KANA_AND_N5) {
+            val seion = allKana.filter { it.category == "SEION" }
+            val seionMastered = seion.count { (statesMap[it.stableId]?.stability ?: 0.0) >= 3.0 }
+            val inFlight = allKana.count {
+                val st = statesMap[it.stableId]
+                st != null && st.stability < 3.0
+            }
+            val plan = KanaPacingPlanner.plan(seion.size, seionMastered, inFlight)
+            newVocabQuota = plan.newVocabQuota
+
+            if (queue.size < maxItems && plan.newKanaQuota > 0) {
+                val newKana = allKana
+                    .filter { it.stableId !in statesMap }
+                    .sortedWith(compareBy({ KanaPacingPlanner.categoryRank(it.category) }, { it.sortOrder }))
+                    .take(plan.newKanaQuota)
+                for (kana in newKana) {
+                    if (queue.size >= maxItems) break
+                    val freshCard = FsrsCard(cardId = kana.stableId, cardType = "KANA")
+                    queue += recallEngine.buildKanaQuestion(kana, allKana, freshCard)
+                }
+            }
+
+            // Review-ahead: if the queue is still thin during seion focus, top up with already-introduced kana
+            if (plan.phase == KanaPacingPlan.Phase.SEION_FOCUS && queue.size < maxItems) {
+                val queuedIds = queue.map { it.cardId }.toHashSet()
+                val refreshKana = allKana
+                    .filter { it.stableId in statesMap && it.stableId !in queuedIds }
+                    .sortedBy { statesMap[it.stableId]?.stability ?: 0.0 }
+                    .take(maxItems - queue.size)
+                for (kana in refreshKana) {
+                    val card = statesMap[kana.stableId]?.toDomain() ?: continue
+                    queue += recallEngine.buildKanaQuestion(kana, allKana, card)
+                }
             }
         }
 
-        // 3. Introduce new vocab tailored to the chosen JLPT goal (skipping lower levels if targeted)
+        // 3. Introduce new vocab tailored to the chosen JLPT goal (respecting beginner pacing quota)
         if (queue.size < maxItems) {
             val targetJlpt = studyGoal.jlptLevel
             val candidates = if (targetJlpt != null) {
@@ -159,7 +231,9 @@ class KotobaRepository(
             } else {
                 contentDao.getStarterVocab(limit = (maxItems + statesMap.size + 40).coerceAtMost(400))
             }
-            val newVocab = candidates.filter { it.stableId !in statesMap }
+            // Never leave the session completely empty
+            val effectiveQuota = if (queue.isEmpty()) maxOf(newVocabQuota, 3) else newVocabQuota
+            val newVocab = candidates.filter { it.stableId !in statesMap }.take(effectiveQuota.coerceAtLeast(0))
             for ((index, vocab) in newVocab.withIndex()) {
                 if (queue.size >= maxItems) break
                 val freshCard = FsrsCard(cardId = vocab.stableId, cardType = "VOCAB")
@@ -168,8 +242,7 @@ class KotobaRepository(
                     1 -> RecallMode.L3_ACTIVE_TYPING
                     else -> RecallMode.L1_WORD_RECOGNITION
                 }
-                val distractors = contentDao.getRandomDistractorsByPos(vocab.posCode, 10)
-                queue += recallEngine.buildVocabQuestion(vocab, distractors, freshCard, forcedMode = forced)
+                queue += recallEngine.buildVocabQuestion(vocab, distractorsFor(vocab), freshCard, forcedMode = forced)
             }
         }
 
@@ -299,11 +372,12 @@ class KotobaRepository(
         rating: ReviewRating,
         targetRetention: Double,
         nowEpochMs: Long = System.currentTimeMillis()
-    ): SchedulingOption = withContext(Dispatchers.IO) {
-        val currentState = progressDao.getState(item.cardId)?.toDomain() ?: item.fsrsCard
+    ): ReviewRecordReceipt = withContext(Dispatchers.IO) {
+        val previousEntity = progressDao.getState(item.cardId)
+        val currentState = previousEntity?.toDomain() ?: item.fsrsCard
         val option = fsrsScheduler.schedule(currentState, rating, nowEpochMs, targetRetention)
         progressDao.upsertState(FsrsCardEntity.fromDomain(option.updatedCard))
-        progressDao.insertReviewLog(
+        val logId = progressDao.insertReviewLog(
             ReviewLogEntity(
                 cardId = item.cardId,
                 cardType = item.cardType,
@@ -314,7 +388,23 @@ class KotobaRepository(
                 reviewedAtEpochMs = nowEpochMs
             )
         )
-        option
+        ReviewRecordReceipt(
+            cardId = item.cardId,
+            previousEntity = previousEntity,
+            insertedLogId = logId,
+            option = option
+        )
+    }
+
+    suspend fun undoReview(receipt: ReviewRecordReceipt) = withContext(Dispatchers.IO) {
+        if (receipt.previousEntity != null) {
+            progressDao.upsertState(receipt.previousEntity)
+        } else {
+            progressDao.deleteState(receipt.cardId)
+        }
+        if (receipt.insertedLogId > 0L) {
+            progressDao.deleteReviewLog(receipt.insertedLogId)
+        }
     }
 
     suspend fun toggleKanaQuickMaster(

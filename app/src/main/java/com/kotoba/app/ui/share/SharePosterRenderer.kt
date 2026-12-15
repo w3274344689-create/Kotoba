@@ -123,6 +123,20 @@ enum class SharePosterStyle(
         accentSoft = Color.parseColor("#294670"),
         sealColor = Color.parseColor("#D95348"),
         isDark = true
+    ),
+    MOMIJI_LACQUER(
+        label = "漆金秋枫",
+        bgTop = Color.parseColor("#341309"),
+        bgBottom = Color.parseColor("#6E240E"),
+        haloColor = Color.parseColor("#F4CA74"),
+        surfaceColor = Color.parseColor("#3C180D"),
+        surfaceStroke = Color.parseColor("#7E4326"),
+        primaryText = Color.parseColor("#FDF5E8"),
+        secondaryText = Color.parseColor("#DFC1A3"),
+        accentColor = Color.parseColor("#F4CA74"),
+        accentSoft = Color.parseColor("#542213"),
+        sealColor = Color.parseColor("#D64234"),
+        isDark = true
     )
 }
 

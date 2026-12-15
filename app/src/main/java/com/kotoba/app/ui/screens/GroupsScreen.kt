@@ -79,6 +79,7 @@ import com.kotoba.app.domain.lyrics.SavedSong
 import com.kotoba.app.ui.components.KotobaIcons
 import com.kotoba.app.ui.components.PitchAccentText
 import com.kotoba.app.ui.theme.KotobaMotion
+import com.kotoba.app.ui.theme.LocalKotobaAtmosphere
 import com.kotoba.app.ui.theme.rememberNativeAndroidFlingBehavior
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -101,6 +102,7 @@ private sealed interface GroupsViewState {
     data class LyricsLibrary(val count: Int) : GroupsViewState { override val depth: Int = 1 }
     data class LyricsSong(val songId: String) : GroupsViewState { override val depth: Int = 2 }
     data class Bookmarks(val words: List<VocabEntity>) : GroupsViewState { override val depth: Int = 1 }
+    data class WeakWords(val words: List<VocabEntity>) : GroupsViewState { override val depth: Int = 1 }
     data class Search(val query: String, val words: List<VocabEntity>) : GroupsViewState { override val depth: Int = 1 }
     data class Jlpt(val level: Int, val words: List<VocabEntity>) : GroupsViewState { override val depth: Int = 1 }
     data class GroupDetail(val group: StudyGroupEntity, val words: List<VocabEntity>) : GroupsViewState { override val depth: Int = 2 }
@@ -123,6 +125,7 @@ fun GroupsScreen(
     masteredByPos: Map<String, Int>,
     fsrsMap: Map<String, FsrsCardEntity>,
     bookmarkedIds: Set<String>,
+    weakVocabCount: Int,
     selectedGroup: StudyGroupEntity?,
     onSelectGroup: (StudyGroupEntity?) -> Unit,
     onToggleBookmark: (String) -> Unit,
@@ -131,6 +134,7 @@ fun GroupsScreen(
     onStartGroupSession: (dimension: String, groupCode: String) -> Unit,
     onStartJlptSession: (jlptLevel: Int) -> Unit,
     onStartBookmarkSession: () -> Unit,
+    onStartWeakWordsSession: () -> Unit,
     onStartSongVocabSession: (List<String>) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
@@ -140,6 +144,7 @@ fun GroupsScreen(
     var dimension by remember { mutableStateOf("CONTEXT") }
     var selectedJlpt by remember { mutableStateOf<Int?>(null) }
     var showBookmarks by remember { mutableStateOf(false) }
+    var showWeakWords by remember { mutableStateOf(false) }
     var showLyrics by remember { mutableStateOf(false) }
     var activeSongId by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
@@ -157,6 +162,7 @@ fun GroupsScreen(
             searchQuery = ""
             selectedJlpt = null
             showBookmarks = false
+            showWeakWords = false
             activeSongId = null
             showLyrics = true
             viewState = GroupsViewState.LyricsLibrary(savedSongs.size)
@@ -167,11 +173,13 @@ fun GroupsScreen(
         if (selectedGroup != null) {
             activeSongId = null
             showLyrics = false
+            showWeakWords = false
             val words = repository.getVocabForGroup(selectedGroup.dimension, selectedGroup.groupCode)
             viewState = GroupsViewState.GroupDetail(selectedGroup, words)
         } else if (viewState is GroupsViewState.GroupDetail) {
             viewState = when {
                 showLyrics -> GroupsViewState.LyricsLibrary(savedSongs.size)
+                showWeakWords -> GroupsViewState.WeakWords(repository.getWeakVocab())
                 showBookmarks -> GroupsViewState.Bookmarks(repository.getBookmarkedVocab(bookmarkedIds))
                 selectedJlpt != null -> {
                     val lvl = selectedJlpt!!
@@ -187,6 +195,13 @@ fun GroupsScreen(
     LaunchedEffect(showBookmarks, bookmarkedIds) {
         if (selectedGroup == null && activeSongId == null && showBookmarks) {
             viewState = GroupsViewState.Bookmarks(repository.getBookmarkedVocab(bookmarkedIds))
+        }
+    }
+
+    // Keep Weak Words ("错题本") live whenever FSRS states update
+    LaunchedEffect(showWeakWords, weakVocabCount) {
+        if (selectedGroup == null && activeSongId == null && showWeakWords) {
+            viewState = GroupsViewState.WeakWords(repository.getWeakVocab())
         }
     }
 
@@ -210,11 +225,14 @@ fun GroupsScreen(
         if (searchQuery.isNotBlank()) {
             delay(180)
             showBookmarks = false
+            showWeakWords = false
             showLyrics = false
             val hits = repository.searchVocab(searchQuery)
             viewState = GroupsViewState.Search(searchQuery, hits)
         } else if (showLyrics) {
             viewState = GroupsViewState.LyricsLibrary(savedSongs.size)
+        } else if (showWeakWords) {
+            viewState = GroupsViewState.WeakWords(repository.getWeakVocab())
         } else if (showBookmarks) {
             viewState = GroupsViewState.Bookmarks(repository.getBookmarkedVocab(bookmarkedIds))
         } else if (selectedJlpt != null) {
@@ -227,7 +245,7 @@ fun GroupsScreen(
 
     // Predictive Back inside GroupsScreen
     BackHandler(
-        enabled = selectedGroup != null || activeSongId != null || showLyrics || selectedJlpt != null || showBookmarks || searchQuery.isNotBlank()
+        enabled = selectedGroup != null || activeSongId != null || showLyrics || showWeakWords || selectedJlpt != null || showBookmarks || searchQuery.isNotBlank()
     ) {
         when {
             activeSongId != null -> activeSongId = null
@@ -235,6 +253,10 @@ fun GroupsScreen(
             searchQuery.isNotBlank() -> searchQuery = ""
             showLyrics -> {
                 showLyrics = false
+                viewState = GroupsViewState.Grid(dimension)
+            }
+            showWeakWords -> {
+                showWeakWords = false
                 viewState = GroupsViewState.Grid(dimension)
             }
             showBookmarks -> {
@@ -248,10 +270,14 @@ fun GroupsScreen(
         }
     }
 
+    val atmosphere = LocalKotobaAtmosphere.current
+    val scheme = MaterialTheme.colorScheme
+    val cardBorder = atmosphere.cardBorder(scheme)
+    val cardSurface = atmosphere.cardSurface(scheme)
+    val cardElevation = CardDefaults.cardElevation(defaultElevation = atmosphere.cardElevation)
+
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+        modifier = Modifier.fillMaxSize()
     ) {
         // Unified compact header sitting snugly right below the status bar (zero wasted void!)
         Row(
@@ -281,6 +307,7 @@ fun GroupsScreen(
                 activeSong != null -> activeSong.title
                 selectedGroup != null -> selectedGroup.title
                 showLyrics && searchQuery.isBlank() -> "歌词学日语"
+                showWeakWords && searchQuery.isBlank() -> "高频错题本"
                 else -> "词库 · $totalVocabCount 词"
             }
             AnimatedContent(
@@ -351,6 +378,7 @@ fun GroupsScreen(
                                     searchQuery = ""
                                     selectedJlpt = null
                                     showBookmarks = false
+                                    showWeakWords = false
                                     showLyrics = !showLyrics
                                     if (!showLyrics) {
                                         viewState = GroupsViewState.Grid(dimension)
@@ -366,6 +394,29 @@ fun GroupsScreen(
                                 label = { Text("歌词学日语", maxLines = 1, softWrap = false) }
                             )
                         }
+                        item(key = "weak_words_chip") {
+                            FilterChip(
+                                selected = showWeakWords && searchQuery.isBlank(),
+                                onClick = {
+                                    searchQuery = ""
+                                    selectedJlpt = null
+                                    showLyrics = false
+                                    showBookmarks = false
+                                    showWeakWords = !showWeakWords
+                                    if (!showWeakWords) {
+                                        viewState = GroupsViewState.Grid(dimension)
+                                    }
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        KotobaIcons.Flame,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = { Text("错题本 · $weakVocabCount", maxLines = 1, softWrap = false) }
+                            )
+                        }
                         item(key = "bookmarks_chip") {
                             FilterChip(
                                 selected = showBookmarks && searchQuery.isBlank(),
@@ -373,6 +424,7 @@ fun GroupsScreen(
                                     searchQuery = ""
                                     selectedJlpt = null
                                     showLyrics = false
+                                    showWeakWords = false
                                     showBookmarks = !showBookmarks
                                     if (!showBookmarks) {
                                         viewState = GroupsViewState.Grid(dimension)
@@ -390,10 +442,11 @@ fun GroupsScreen(
                         }
                         items(levels, key = { it.first ?: -1 }) { (lvl, label) ->
                             FilterChip(
-                                selected = !showLyrics && !showBookmarks && selectedJlpt == lvl && searchQuery.isBlank(),
+                                selected = !showLyrics && !showWeakWords && !showBookmarks && selectedJlpt == lvl && searchQuery.isBlank(),
                                 onClick = {
                                     searchQuery = ""
                                     showLyrics = false
+                                    showWeakWords = false
                                     showBookmarks = false
                                     selectedJlpt = lvl
                                     scope.launch {
@@ -477,6 +530,24 @@ fun GroupsScreen(
                         headerTitle = if (state.words.isEmpty()) "还没有收藏生词，点击任意词卡右侧星标即可收录" else "我的生词本共收藏 ${state.words.size} 词",
                         ctaLabel = if (state.words.isNotEmpty()) "发起生词本专项回炉训练（${state.words.size} 词）" else null,
                         onCtaClick = onStartBookmarkSession,
+                        words = state.words,
+                        fsrsMap = fsrsMap,
+                        bookmarkedIds = bookmarkedIds,
+                        onToggleBookmark = onToggleBookmark,
+                        onWordClick = { v ->
+                            onSpeak(v.reading, false)
+                            detailVocab = v
+                        }
+                    )
+
+                    is GroupsViewState.WeakWords -> VocabWordLazyList(
+                        headerTitle = if (state.words.isEmpty()) {
+                            "太棒了！目前没有高频易忘词，复习中点「重来」或偏难的词会自动聚合到这里"
+                        } else {
+                            "FSRS 自动聚合 ${state.words.size} 个高频易忘词（按遗忘次数与薄弱度排序）"
+                        },
+                        ctaLabel = if (state.words.isNotEmpty()) "发起错题本专项扫盲训练（${state.words.size} 词）" else null,
+                        onCtaClick = onStartWeakWordsSession,
                         words = state.words,
                         fsrsMap = fsrsMap,
                         bookmarkedIds = bookmarkedIds,
@@ -571,9 +642,11 @@ fun GroupsScreen(
                                         Card(
                                             onClick = { onSelectGroup(group) },
                                             modifier = Modifier.weight(1f),
-                                            shape = GroupCardShape22,
+                                            shape = atmosphere.cardShape,
+                                            border = cardBorder,
+                                            elevation = cardElevation,
                                             colors = CardDefaults.cardColors(
-                                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                                                containerColor = cardSurface
                                             )
                                         ) {
                                             Column(
@@ -586,7 +659,7 @@ fun GroupsScreen(
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
                                                     Surface(
-                                                        shape = EmblemShape12,
+                                                        shape = atmosphere.badgeShape,
                                                         color = MaterialTheme.colorScheme.secondaryContainer,
                                                         modifier = Modifier.size(34.dp)
                                                     ) {
@@ -845,14 +918,18 @@ internal fun VocabListCard(
     onToggleStar: () -> Unit,
     onClick: () -> Unit
 ) {
+    val atmosphere = LocalKotobaAtmosphere.current
+    val scheme = MaterialTheme.colorScheme
     val containerColor = if (mastered) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        scheme.primaryContainer.copy(alpha = 0.45f)
     } else {
-        MaterialTheme.colorScheme.surfaceContainerLow
+        atmosphere.cardSurface(scheme)
     }
     Card(
         onClick = onClick,
-        shape = VocabCardShape20,
+        shape = atmosphere.cardShape,
+        border = atmosphere.cardBorder(scheme),
+        elevation = CardDefaults.cardElevation(defaultElevation = atmosphere.cardElevation),
         colors = CardDefaults.cardColors(containerColor = containerColor)
     ) {
         Column(

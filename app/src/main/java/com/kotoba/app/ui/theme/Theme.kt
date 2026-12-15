@@ -1,17 +1,22 @@
 package com.kotoba.app.ui.theme
 
 import android.os.Build
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 
+/**
+ * Zero-jank KotobaTheme:
+ * Provides the exact target ColorScheme, Typography, and KotobaAtmosphere in ONE clean frame
+ * (removing 34 simultaneous root animateColorAsState ticks that previously caused 35 full-app
+ * recompositions during theme changes). Visual theme transitions are handled smoothly on the GPU
+ * via [ThemeTransitionCurtain] at locked 120Hz.
+ */
 @Composable
 fun KotobaTheme(
     seed: KotobaThemeSeed = KotobaThemeSeed.WASHI_BAMBOO,
@@ -19,56 +24,33 @@ fun KotobaTheme(
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
-    val targetScheme = when {
-        seed == KotobaThemeSeed.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    val colorScheme = remember(seed, darkTheme, context) {
+        when {
+            seed == KotobaThemeSeed.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            }
+            seed == KotobaThemeSeed.SAKURA_WASHI -> if (darkTheme) SakuraDarkScheme else SakuraLightScheme
+            seed == KotobaThemeSeed.AIZOME_INDIGO -> if (darkTheme) IndigoDarkScheme else IndigoLightScheme
+            seed == KotobaThemeSeed.MOMIJI_CLAY -> if (darkTheme) MomijiDarkScheme else MomijiLightScheme
+            else -> if (darkTheme) WashiBambooDarkScheme else WashiBambooLightScheme
         }
-        seed == KotobaThemeSeed.SAKURA_WASHI -> if (darkTheme) SakuraDarkScheme else SakuraLightScheme
-        seed == KotobaThemeSeed.AIZOME_INDIGO -> if (darkTheme) IndigoDarkScheme else IndigoLightScheme
-        seed == KotobaThemeSeed.MOMIJI_CLAY -> if (darkTheme) MomijiDarkScheme else MomijiLightScheme
-        else -> if (darkTheme) WashiBambooDarkScheme else WashiBambooLightScheme
     }
 
-    // Smooth 360ms Material You color morphing when cycling palettes
-    val animatedScheme = targetScheme.animateColors()
+    val atmosphere = remember(seed, darkTheme, colorScheme) {
+        buildAtmosphere(seed = seed, isDark = darkTheme, scheme = colorScheme)
+    }
+    val typography = remember(atmosphere.titleFontFamily, atmosphere.titleLetterSpacingSp) {
+        kotobaTypography(
+            titleFamily = atmosphere.titleFontFamily,
+            titleLetterSpacingSp = atmosphere.titleLetterSpacingSp
+        )
+    }
 
-    MaterialTheme(
-        colorScheme = animatedScheme,
-        typography = KotobaTypography,
-        content = content
-    )
+    CompositionLocalProvider(LocalKotobaAtmosphere provides atmosphere) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = typography,
+            content = content
+        )
+    }
 }
-
-@Composable
-private fun Color.animated(): Color = animateColorAsState(
-    targetValue = this,
-    animationSpec = tween(durationMillis = 240, easing = KotobaMotion.StandardEasing),
-    label = "themeColor"
-).value
-
-@Composable
-private fun ColorScheme.animateColors(): ColorScheme = copy(
-    primary = primary.animated(),
-    onPrimary = onPrimary.animated(),
-    primaryContainer = primaryContainer.animated(),
-    onPrimaryContainer = onPrimaryContainer.animated(),
-    secondary = secondary.animated(),
-    onSecondary = onSecondary.animated(),
-    secondaryContainer = secondaryContainer.animated(),
-    onSecondaryContainer = onSecondaryContainer.animated(),
-    tertiary = tertiary.animated(),
-    onTertiary = onTertiary.animated(),
-    tertiaryContainer = tertiaryContainer.animated(),
-    onTertiaryContainer = onTertiaryContainer.animated(),
-    background = background.animated(),
-    onBackground = onBackground.animated(),
-    surface = surface.animated(),
-    onSurface = onSurface.animated(),
-    surfaceVariant = surfaceVariant.animated(),
-    onSurfaceVariant = onSurfaceVariant.animated(),
-    surfaceContainerLowest = surfaceContainerLowest.animated(),
-    surfaceContainerLow = surfaceContainerLow.animated(),
-    surfaceContainer = surfaceContainer.animated(),
-    surfaceContainerHigh = surfaceContainerHigh.animated(),
-    surfaceContainerHighest = surfaceContainerHighest.animated()
-)

@@ -7,13 +7,16 @@ import androidx.compose.ui.graphics.Color
 enum class KotobaThemeSeed(
     val displayName: String,
     val shortName: String,
-    val previewHex: Long
+    val previewHex: Long,
+    val secondaryPreviewHex: Long,
+    val watermarkKanji: String,
+    val vibeSubtitle: String
 ) {
-    WASHI_BAMBOO("和纸墨竹（默认）", "墨竹", 0xFF1F5446),
-    SAKURA_WASHI("绯樱和纸", "绯樱", 0xFF8F3853),
-    AIZOME_INDIGO("江户蓝染", "蓝染", 0xFF2D4886),
-    MOMIJI_CLAY("金秋红叶", "红叶", 0xFF944126),
-    DYNAMIC("系统壁纸取色", "莫奈", 0xFF4A6B5D)
+    WASHI_BAMBOO("和纸墨竹（默认）", "墨竹", 0xFF143E33, 0xFF2B6856, "竹", "宣纸衬线 · 禅意竹影"),
+    SAKURA_WASHI("绯樱和纸", "绯樱", 0xFFBC4768, 0xFFE98FA9, "桜", "粉雾浮雕 · 春日落樱"),
+    AIZOME_INDIGO("江户蓝染", "蓝染", 0xFF132856, 0xFF284A96, "藍", "锐角线框 · 青海波印"),
+    MOMIJI_CLAY("金秋红叶", "红叶", 0xFF341309, 0xFF943618, "楓", "黑金漆器 · 岚山秋枫"),
+    DYNAMIC("系统壁纸取色", "莫奈", 0xFF3B6E8C, 0xFF7B63A8, "彩", "流体极光 · 现代莫奈")
 }
 
 /**
@@ -34,19 +37,19 @@ val WashiBambooLightScheme = lightColorScheme(
     onTertiary = Color(0xFFFFFFFF),
     tertiaryContainer = Color(0xFFF6DFD8),
     onTertiaryContainer = Color(0xFF3E140B),
-    background = Color(0xFFF7F5EE),
+    background = Color(0xFFF4F0E4),
     onBackground = Color(0xFF1C1C18),
-    surface = Color(0xFFF7F5EE),
+    surface = Color(0xFFF4F0E4),
     onSurface = Color(0xFF1C1C18),
-    surfaceVariant = Color(0xFFE7E4DA),
+    surfaceVariant = Color(0xFFE5E1D4),
     onSurfaceVariant = Color(0xFF4C4D46),
     outline = Color(0xFF7B7C73),
-    outlineVariant = Color(0xFFD6D2C7),
-    surfaceContainerLowest = Color(0xFFFFFDF8),
-    surfaceContainerLow = Color(0xFFF2EFE7),
-    surfaceContainer = Color(0xFFECE8DE),
-    surfaceContainerHigh = Color(0xFFE5E1D6),
-    surfaceContainerHighest = Color(0xFFDFDACE)
+    outlineVariant = Color(0xFFD2CEC0),
+    surfaceContainerLowest = Color(0xFFFFFDF7),
+    surfaceContainerLow = Color(0xFFEEEADF),
+    surfaceContainer = Color(0xFFE8E3D6),
+    surfaceContainerHigh = Color(0xFFE1DCCD),
+    surfaceContainerHighest = Color(0xFFDAD4C4)
 )
 
 val WashiBambooDarkScheme = darkColorScheme(
@@ -81,30 +84,30 @@ val WashiBambooDarkScheme = darkColorScheme(
  * Curated Sakura Washi (绯樱和纸): Soft warm ivory paper + muted antique rose plum.
  */
 val SakuraLightScheme = lightColorScheme(
-    primary = Color(0xFF8F3853),
+    primary = Color(0xFFA23E5C),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFF8DCE3),
-    onPrimaryContainer = Color(0xFF3A0A1B),
-    secondary = Color(0xFF6F565E),
+    primaryContainer = Color(0xFFFFDCE5),
+    onPrimaryContainer = Color(0xFF3E0A1D),
+    secondary = Color(0xFF7A5561),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFF0E3E6),
-    onSecondaryContainer = Color(0xFF2A181E),
-    tertiary = Color(0xFF7B5736),
+    secondaryContainer = Color(0xFFFCE2E9),
+    onSecondaryContainer = Color(0xFF2E151E),
+    tertiary = Color(0xFF8C5A3C),
     onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFF7E2CE),
-    onTertiaryContainer = Color(0xFF2E1A07),
-    background = Color(0xFFFAF6F4),
-    onBackground = Color(0xFF201A1B),
-    surface = Color(0xFFFAF6F4),
-    onSurface = Color(0xFF201A1B),
-    surfaceVariant = Color(0xFFEDE2E4),
-    onSurfaceVariant = Color(0xFF534548),
-    outlineVariant = Color(0xFFD9C9CC),
-    surfaceContainerLowest = Color(0xFFFFFBFB),
-    surfaceContainerLow = Color(0xFFF5EEEC),
-    surfaceContainer = Color(0xFFEFE7E5),
-    surfaceContainerHigh = Color(0xFFE8DFDD),
-    surfaceContainerHighest = Color(0xFFE1D8D6)
+    tertiaryContainer = Color(0xFFFFE4D1),
+    onTertiaryContainer = Color(0xFF321A0B),
+    background = Color(0xFFFDF1F4),
+    onBackground = Color(0xFF23181B),
+    surface = Color(0xFFFDF1F4),
+    onSurface = Color(0xFF23181B),
+    surfaceVariant = Color(0xFFF3DFE4),
+    onSurfaceVariant = Color(0xFF5A444A),
+    outlineVariant = Color(0xFFE4C6CE),
+    surfaceContainerLowest = Color(0xFFFFFAFB),
+    surfaceContainerLow = Color(0xFFFAE9EE),
+    surfaceContainer = Color(0xFFF5E1E7),
+    surfaceContainerHigh = Color(0xFFEFD8DF),
+    surfaceContainerHighest = Color(0xFFE9CFD7)
 )
 
 val SakuraDarkScheme = darkColorScheme(
@@ -138,30 +141,30 @@ val SakuraDarkScheme = darkColorScheme(
  * Curated Aizome Indigo (江户蓝染): Crisp natural cotton paper + deep traditional Japanese indigo.
  */
 val IndigoLightScheme = lightColorScheme(
-    primary = Color(0xFF2D4886),
+    primary = Color(0xFF233E7A),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFDCE4FA),
-    onPrimaryContainer = Color(0xFF0D1E46),
-    secondary = Color(0xFF545D73),
+    primaryContainer = Color(0xFFD6E2FF),
+    onPrimaryContainer = Color(0xFF0A1C46),
+    secondary = Color(0xFF4A5875),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFE4E7F2),
-    onSecondaryContainer = Color(0xFF181F30),
+    secondaryContainer = Color(0xFFDEE5F5),
+    onSecondaryContainer = Color(0xFF141E33),
     tertiary = Color(0xFF8C533D),
     onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFF7E1D8),
+    tertiaryContainer = Color(0xFFF8E0D5),
     onTertiaryContainer = Color(0xFF35160A),
-    background = Color(0xFFF6F6F9),
-    onBackground = Color(0xFF191B20),
-    surface = Color(0xFFF6F6F9),
-    onSurface = Color(0xFF191B20),
-    surfaceVariant = Color(0xFFE3E4EC),
-    onSurfaceVariant = Color(0xFF464852),
-    outlineVariant = Color(0xFFCCCEDB),
-    surfaceContainerLowest = Color(0xFFFCFCFF),
-    surfaceContainerLow = Color(0xFFF0F1F6),
-    surfaceContainer = Color(0xFFE9EBF2),
-    surfaceContainerHigh = Color(0xFFE2E5EE),
-    surfaceContainerHighest = Color(0xFFDBDEE8)
+    background = Color(0xFFEDF1F8),
+    onBackground = Color(0xFF151923),
+    surface = Color(0xFFEDF1F8),
+    onSurface = Color(0xFF151923),
+    surfaceVariant = Color(0xFFDCE2F0),
+    onSurfaceVariant = Color(0xFF424A5C),
+    outlineVariant = Color(0xFFBAC4DB),
+    surfaceContainerLowest = Color(0xFFFAFBFD),
+    surfaceContainerLow = Color(0xFFE5EBF5),
+    surfaceContainer = Color(0xFFDEE5F1),
+    surfaceContainerHigh = Color(0xFFD6DEEC),
+    surfaceContainerHighest = Color(0xFFCFD8E8)
 )
 
 val IndigoDarkScheme = darkColorScheme(
@@ -195,30 +198,30 @@ val IndigoDarkScheme = darkColorScheme(
  * Curated Momiji Clay (金秋红叶): Warm autumn stone paper + kiln-fired terracotta maple.
  */
 val MomijiLightScheme = lightColorScheme(
-    primary = Color(0xFF944126),
+    primary = Color(0xFFA23E20),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFFADFD5),
-    onPrimaryContainer = Color(0xFF381004),
-    secondary = Color(0xFF72584E),
+    primaryContainer = Color(0xFFFFDCD0),
+    onPrimaryContainer = Color(0xFF3D0E02),
+    secondary = Color(0xFF7B5644),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFF0E4DF),
-    onSecondaryContainer = Color(0xFF2B1A13),
-    tertiary = Color(0xFF566444),
+    secondaryContainer = Color(0xFFF7E2D5),
+    onSecondaryContainer = Color(0xFF2F180D),
+    tertiary = Color(0xFF5A6B3F),
     onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFE3ECDA),
-    onTertiaryContainer = Color(0xFF19220F),
-    background = Color(0xFFFAF6F2),
-    onBackground = Color(0xFF211A17),
-    surface = Color(0xFFFAF6F2),
-    onSurface = Color(0xFF211A17),
-    surfaceVariant = Color(0xFFEEE3DD),
-    onSurfaceVariant = Color(0xFF53453F),
-    outlineVariant = Color(0xFFD9CAC3),
-    surfaceContainerLowest = Color(0xFFFFFBF8),
-    surfaceContainerLow = Color(0xFFF4EDE8),
-    surfaceContainer = Color(0xFFEDE5DF),
-    surfaceContainerHigh = Color(0xFFE6DDD6),
-    surfaceContainerHighest = Color(0xFFDFD5CE)
+    tertiaryContainer = Color(0xFFE3EED4),
+    onTertiaryContainer = Color(0xFF19240B),
+    background = Color(0xFFF9EEE4),
+    onBackground = Color(0xFF241812),
+    surface = Color(0xFFF9EEE4),
+    onSurface = Color(0xFF241812),
+    surfaceVariant = Color(0xFFF0DFD2),
+    onSurfaceVariant = Color(0xFF5A463B),
+    outlineVariant = Color(0xFFDFC4B2),
+    surfaceContainerLowest = Color(0xFFFFFAF5),
+    surfaceContainerLow = Color(0xFFF5E6DA),
+    surfaceContainer = Color(0xFFEFDDD0),
+    surfaceContainerHigh = Color(0xFFE8D4C5),
+    surfaceContainerHighest = Color(0xFFE1CBB9)
 )
 
 val MomijiDarkScheme = darkColorScheme(

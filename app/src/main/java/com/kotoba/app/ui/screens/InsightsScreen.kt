@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,9 +23,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -54,12 +59,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.kotoba.app.data.prefs.DarkModeOption
 import com.kotoba.app.data.prefs.StudyGoal
 import com.kotoba.app.data.prefs.UserSettings
@@ -72,6 +82,8 @@ import com.kotoba.app.domain.audio.PackDownloadProgress
 import com.kotoba.app.domain.audio.TtsStatus
 import com.kotoba.app.ui.components.KotobaIcons
 import com.kotoba.app.ui.theme.KotobaThemeSeed
+import com.kotoba.app.ui.theme.LocalKotobaAtmosphere
+import com.kotoba.app.ui.theme.ThemeHeroArtwork
 import com.kotoba.app.ui.theme.rememberNativeAndroidFlingBehavior
 import java.util.Calendar
 import kotlin.math.roundToInt
@@ -88,6 +100,7 @@ fun InsightsScreen(
     totalKanaCount: Int,
     totalCards: Int,
     bookmarkCount: Int,
+    weakVocabCount: Int,
     ttsStatus: TtsStatus,
     ttsEngineLabel: String,
     cachedAudioCount: Int,
@@ -112,6 +125,7 @@ fun InsightsScreen(
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
     onStartBookmarkSession: () -> Unit,
+    onStartWeakWordsSession: () -> Unit,
     onOpenShareStreak: () -> Unit
 ) {
     val listState = rememberLazyListState()
@@ -137,46 +151,23 @@ fun InsightsScreen(
     }
 
     val totalDenominator = totalCards.coerceAtLeast(1).toFloat()
-    val isScrolled by remember {
-        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 }
-    }
-    val topBarColor by animateColorAsState(
-        targetValue = if (isScrolled) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.background,
-        animationSpec = tween(220),
-        label = "insightsTopBarColor"
-    )
+    val atmosphere = LocalKotobaAtmosphere.current
+    val scheme = MaterialTheme.colorScheme
+    val cardShape = atmosphere.cardShape
+    val cardBorder = atmosphere.cardBorder(scheme)
+    val cardSurface = atmosphere.cardSurface(scheme)
+    val cardElevation = CardDefaults.cardElevation(defaultElevation = atmosphere.cardElevation)
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+        modifier = Modifier.fillMaxSize()
     ) {
-        // Unified compact header sitting snugly right below the status bar (zero wasted void!)
-        Surface(
-            color = topBarColor,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(start = 18.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "洞察与设置",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                IconButton(onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onOpenShareStreak()
-                }) {
-                    Icon(KotobaIcons.Share, contentDescription = "分享打卡海报")
-                }
+        InsightsScrollAwareHeader(
+            listState = listState,
+            onShareClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onOpenShareStreak()
             }
-        }
+        )
 
         val nativeFling = rememberNativeAndroidFlingBehavior()
         LazyColumn(
@@ -188,15 +179,21 @@ fun InsightsScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 1. 30-Day Study Heatmap & Streak Hero Card
+            // 1. 30-Day Study Heatmap & Streak Hero Card (Bespoke Theme Artwork!)
             item(key = "heatmap", contentType = "heatmap") {
-                Card(
-                    shape = InsightsCardShape,
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    )
+                val heroBrush = remember(atmosphere.heroStart, atmosphere.heroEnd) {
+                    Brush.linearGradient(listOf(atmosphere.heroStart, atmosphere.heroEnd))
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(atmosphere.heroShape)
+                        .background(heroBrush)
                 ) {
+                    ThemeHeroArtwork(
+                        inkColor = Color.White,
+                        modifier = Modifier.matchParentSize()
+                    )
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -215,18 +212,20 @@ fun InsightsScreen(
                                 Icon(
                                     KotobaIcons.Flame,
                                     contentDescription = null,
+                                    tint = atmosphere.heroAccent,
                                     modifier = Modifier.size(22.dp)
                                 )
                                 Column {
                                     Text(
                                         text = "连续学习 $streakDays 天",
                                         style = MaterialTheme.typography.titleMedium,
+                                        color = Color.White,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
                                         text = "近 30 天共提取 $total30dReviews 次 · 生词本 $bookmarkCount 词",
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.82f)
+                                        color = Color.White.copy(alpha = 0.84f)
                                     )
                                 }
                             }
@@ -240,8 +239,8 @@ fun InsightsScreen(
                                         onOpenShareStreak()
                                     },
                                     shape = RoundedCornerShape(50),
-                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.18f),
-                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                    color = Color.White.copy(alpha = 0.18f),
+                                    contentColor = Color.White
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -284,8 +283,8 @@ fun InsightsScreen(
                                     rowCounts.forEach { count ->
                                         val alpha = when {
                                             count == 0 -> 0.16f
-                                            count < 8 -> 0.40f
-                                            count < 20 -> 0.68f
+                                            count < 8 -> 0.42f
+                                            count < 20 -> 0.70f
                                             else -> 0.96f
                                         }
                                         Box(
@@ -293,7 +292,7 @@ fun InsightsScreen(
                                                 .weight(1f)
                                                 .aspectRatio(1.45f)
                                                 .clip(HeatmapCellShape)
-                                                .background(MaterialTheme.colorScheme.onPrimary.copy(alpha = alpha))
+                                                .background(atmosphere.heroAccent.copy(alpha = alpha))
                                         )
                                     }
                                 }
@@ -307,9 +306,11 @@ fun InsightsScreen(
             item(key = "study_plan", contentType = "card") {
                 val retentionPct = (settings.targetRetention * 100).roundToInt()
                 Card(
-                    shape = InsightsCardShape,
+                    shape = cardShape,
+                    border = cardBorder,
+                    elevation = cardElevation,
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                        containerColor = cardSurface
                     )
                 ) {
                     Column(
@@ -394,9 +395,11 @@ fun InsightsScreen(
             // 3. JLPT N5-N1 Mastery & FSRS Stability Breakdown
             item(key = "mastery", contentType = "card") {
                 Card(
-                    shape = InsightsCardShape,
+                    shape = cardShape,
+                    border = cardBorder,
+                    elevation = cardElevation,
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                        containerColor = cardSurface
                     )
                 ) {
                     Column(
@@ -415,7 +418,26 @@ fun InsightsScreen(
                             )
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                        Text("FSRS 记忆稳定性分布", style = MaterialTheme.typography.titleMedium)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("FSRS 记忆稳定性分布", style = MaterialTheme.typography.titleMedium)
+                            if (weakVocabCount > 0) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onStartWeakWordsSession()
+                                    },
+                                    shape = RoundedCornerShape(50),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(32.dp)
+                                ) {
+                                    Text("攻克错题 ($weakVocabCount)", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                }
+                            }
+                        }
                         StabilityBarRow("长期稳定 (S ≥ 21天)", "$stableCount 张", stableCount / totalDenominator)
                         StabilityBarRow("主动巩固中 (2–21天)", "$consolidatingCount 张", consolidatingCount / totalDenominator)
                         StabilityBarRow("薄弱 / 初学 (S < 2天)", "$weakCount 张", weakCount / totalDenominator)
@@ -426,9 +448,11 @@ fun InsightsScreen(
             // 4. Japanese Offline TTS Diagnostics & Speech Preferences
             item(key = "tts_card", contentType = "card") {
                 Card(
-                    shape = InsightsCardShape,
+                    shape = cardShape,
+                    border = cardBorder,
+                    elevation = cardElevation,
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                        containerColor = cardSurface
                     )
                 ) {
                     Column(
@@ -611,6 +635,11 @@ fun InsightsScreen(
                                                 .clip(RoundedCornerShape(50)),
                                             strokeCap = StrokeCap.Round
                                         )
+                                        Text(
+                                            text = "下载期间已保持屏幕常亮，请留在前台；退出会自动暂停，下次点「续传」即可。",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.75f)
+                                        )
                                     }
                                 }
                             }
@@ -744,9 +773,11 @@ fun InsightsScreen(
             // 5. Appearance: Dark Mode + Washi Material You Palette
             item(key = "appearance", contentType = "card") {
                 Card(
-                    shape = InsightsCardShape,
+                    shape = cardShape,
+                    border = cardBorder,
+                    elevation = cardElevation,
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                        containerColor = cardSurface
                     )
                 ) {
                     Column(
@@ -772,27 +803,123 @@ fun InsightsScreen(
                             }
                         }
 
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        Text(
+                            text = "切换主题会同步变换色盘、纸布纹样、卡片圆角描边与标题字体气质",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            KotobaThemeSeed.entries.forEach { seed ->
-                                FilterChip(
-                                    selected = settings.themeSeed == seed,
+                            items(KotobaThemeSeed.entries, key = { it.name }) { seed ->
+                                val isSelected = settings.themeSeed == seed
+                                val previewCorner = when (seed) {
+                                    KotobaThemeSeed.WASHI_BAMBOO -> 18.dp
+                                    KotobaThemeSeed.SAKURA_WASHI -> 26.dp
+                                    KotobaThemeSeed.AIZOME_INDIGO -> 6.dp
+                                    KotobaThemeSeed.MOMIJI_CLAY -> 14.dp
+                                    KotobaThemeSeed.DYNAMIC -> 22.dp
+                                }
+                                val previewFont = if (seed == KotobaThemeSeed.WASHI_BAMBOO || seed == KotobaThemeSeed.MOMIJI_CLAY) {
+                                    FontFamily.Serif
+                                } else {
+                                    FontFamily.SansSerif
+                                }
+                                val swatchBrush = remember(seed) {
+                                    Brush.linearGradient(
+                                        colors = listOf(Color(seed.previewHex), Color(seed.secondaryPreviewHex))
+                                    )
+                                }
+
+                                Surface(
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onUpdateThemeSeed(seed)
                                     },
-                                    leadingIcon = {
+                                    shape = RoundedCornerShape(previewCorner),
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerLowest
+                                    },
+                                    border = if (isSelected) {
+                                        BorderStroke(1.8.dp, MaterialTheme.colorScheme.primary)
+                                    } else {
+                                        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                    },
+                                    modifier = Modifier.width(128.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(12.dp)
-                                                .clip(CircleShape)
-                                                .background(Color(seed.previewHex))
-                                        )
-                                    },
-                                    label = { Text(seed.displayName, maxLines = 1, softWrap = false) }
-                                )
+                                                .fillMaxWidth()
+                                                .height(54.dp)
+                                                .clip(RoundedCornerShape((previewCorner.value * 0.65f).dp))
+                                                .background(swatchBrush)
+                                        ) {
+                                            Text(
+                                                text = seed.watermarkKanji,
+                                                fontFamily = previewFont,
+                                                fontSize = 36.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White.copy(alpha = 0.28f),
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomEnd)
+                                                    .padding(end = 6.dp)
+                                            )
+                                            if (isSelected) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = Color.White,
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(6.dp)
+                                                        .size(18.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            Icons.Rounded.Check,
+                                                            contentDescription = "已选中",
+                                                            tint = Color(seed.previewHex),
+                                                            modifier = Modifier.size(13.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Text(
+                                                text = seed.shortName,
+                                                fontFamily = previewFont,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomStart)
+                                                    .padding(start = 8.dp, bottom = 6.dp)
+                                            )
+                                        }
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = seed.displayName.removeSuffix("（默认）"),
+                                                fontFamily = previewFont,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = seed.vibeSubtitle,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -802,9 +929,11 @@ fun InsightsScreen(
             // 6. Local JSON Backup & Restore (SAF - Zero Permissions Required)
             item(key = "backup", contentType = "card") {
                 Card(
-                    shape = InsightsCardShape,
+                    shape = cardShape,
+                    border = cardBorder,
+                    elevation = cardElevation,
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                        containerColor = cardSurface
                     )
                 ) {
                     Column(
@@ -849,9 +978,11 @@ fun InsightsScreen(
             // 7. About Kotoba v0.8.0
             item(key = "about", contentType = "card") {
                 Card(
-                    shape = InsightsCardShape,
+                    shape = cardShape,
+                    border = cardBorder,
+                    elevation = cardElevation,
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                        containerColor = cardSurface
                     )
                 ) {
                     Column(
@@ -860,7 +991,7 @@ fun InsightsScreen(
                             .padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text("关于言叶 v1.3.0", style = MaterialTheme.typography.titleMedium)
+                        Text("关于言叶 v1.4.0", style = MaterialTheme.typography.titleMedium)
                         Text(
                             "• 内置只读内容库 (kotoba_content_v4.db，104 假名 + 8,154 词全量 N5–N1 精补词库) 与用户 FSRS 进度库物理分离。\n" +
                                 "• 支持 120Hz 高刷物理阻尼滚动、生词本专项回炉、30 天打卡热力图与 JSON 本地备份。\n" +
@@ -871,6 +1002,39 @@ fun InsightsScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun InsightsScrollAwareHeader(
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    onShareClick: () -> Unit
+) {
+    val isScrolled by remember(listState) {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 }
+    }
+    val topBarColorState = animateColorAsState(
+        targetValue = if (isScrolled) MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.94f) else Color.Transparent,
+        animationSpec = tween(200),
+        label = "insightsTopBarColor"
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawBehind { drawRect(topBarColorState.value) }
+            .statusBarsPadding()
+            .padding(start = 18.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "洞察与设置",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold
+        )
+        IconButton(onClick = onShareClick) {
+            Icon(KotobaIcons.Share, contentDescription = "分享打卡海报")
         }
     }
 }

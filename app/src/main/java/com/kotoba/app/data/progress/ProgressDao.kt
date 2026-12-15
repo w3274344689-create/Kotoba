@@ -24,7 +24,13 @@ interface ProgressDao {
     suspend fun upsertStates(entities: List<FsrsCardEntity>)
 
     @Insert
-    suspend fun insertReviewLog(log: ReviewLogEntity)
+    suspend fun insertReviewLog(log: ReviewLogEntity): Long
+
+    @Query("DELETE FROM fsrs_card_states WHERE card_id = :cardId")
+    suspend fun deleteState(cardId: String)
+
+    @Query("DELETE FROM review_logs WHERE id = :logId")
+    suspend fun deleteReviewLog(logId: Long)
 
     @Insert
     suspend fun insertReviewLogs(logs: List<ReviewLogEntity>)
