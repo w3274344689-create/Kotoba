@@ -115,7 +115,13 @@ class LyricsStore(context: Context) {
                     }
                 )
             }
-            file.writeText(arr.toString(2), Charsets.UTF_8)
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            tmp.writeText(arr.toString(2), Charsets.UTF_8)
+            if (file.exists()) file.delete()
+            if (!tmp.renameTo(file)) {
+                file.writeText(arr.toString(2), Charsets.UTF_8)
+                tmp.delete()
+            }
         }
     }
 

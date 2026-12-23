@@ -4,9 +4,13 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -14,8 +18,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerSnapDistance
@@ -25,13 +33,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -46,6 +57,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -53,28 +66,43 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kotoba.app.data.content.StudyGroupEntity
 import com.kotoba.app.data.content.VocabEntity
+import com.kotoba.app.data.prefs.DailyScopePreset
+import com.kotoba.app.data.prefs.MemoryPace
+import com.kotoba.app.data.prefs.StudyGoal
 import com.kotoba.app.data.prefs.UserPreferencesStore
+import com.kotoba.app.data.repository.BedtimeRecapItem
 import com.kotoba.app.data.repository.KotobaRepository
 import com.kotoba.app.domain.audio.AudioPackId
 import com.kotoba.app.domain.audio.AudioPlayer
 import com.kotoba.app.domain.audio.TtsStatus
+import com.kotoba.app.domain.dojo.DojoMode
 import com.kotoba.app.domain.fsrs.WeakWordsSelector
+import com.kotoba.app.domain.goshuin.GoshuinRegistry
+import com.kotoba.app.domain.goshuin.GoshuinStatsInput
 import com.kotoba.app.domain.lyrics.LyricsStore
+import com.kotoba.app.domain.recall.KanaPacingPlanner
 import com.kotoba.app.domain.recall.RecallItem
+import com.kotoba.app.ui.components.AppearanceQuickSheet
 import com.kotoba.app.ui.components.KotobaIcons
+import com.kotoba.app.ui.screens.AudioRadioScreen
+import com.kotoba.app.ui.screens.BedtimeRecapSheet
+import com.kotoba.app.ui.screens.DojoScreen
+import com.kotoba.app.ui.screens.FlashcardDeckScreen
 import com.kotoba.app.ui.screens.GroupsScreen
 import com.kotoba.app.ui.screens.InsightsScreen
 import com.kotoba.app.ui.screens.JlptStageProgress
 import com.kotoba.app.ui.screens.PathScreen
+import com.kotoba.app.ui.screens.QuickSentenceSheet
+import com.kotoba.app.ui.screens.RadioSource
 import com.kotoba.app.ui.screens.SessionScreen
 import com.kotoba.app.ui.screens.ShareScreen
 import com.kotoba.app.ui.screens.TodayScreen
 import com.kotoba.app.ui.screens.TodaySummary
 import com.kotoba.app.ui.screens.computeHeatmapStats
-import com.kotoba.app.ui.share.SharePosterStyle
 import com.kotoba.app.ui.share.ShareStatsData
 import com.kotoba.app.ui.share.ShareTemplate
 import com.kotoba.app.ui.theme.KotobaAtmosphericBackdrop
@@ -84,6 +112,7 @@ import com.kotoba.app.ui.theme.KotobaThemeSeed
 import com.kotoba.app.ui.theme.LocalKotobaAtmosphere
 import com.kotoba.app.ui.theme.ThemeTransitionCurtain
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -97,11 +126,11 @@ private enum class KotobaTab(val label: String) {
     GROUPS("词库"),
     INSIGHTS("洞察");
 
-    fun icon(): ImageVector = when (this) {
-        TODAY -> KotobaIcons.Sparkle
-        PATH -> KotobaIcons.StairsPath
-        GROUPS -> KotobaIcons.GridModules
-        INSIGHTS -> KotobaIcons.BarChart
+    fun icon(selected: Boolean): ImageVector = when (this) {
+        TODAY -> KotobaIcons.SparkleOutlined
+        PATH -> KotobaIcons.StairsPathOutlined
+        GROUPS -> KotobaIcons.MenuBookOutlined
+        INSIGHTS -> KotobaIcons.BarChartOutlined
     }
 }
 
@@ -119,6 +148,10 @@ fun KotobaApp(
 
     val settings by preferencesStore.settings.collectAsStateWithLifecycle()
     val bookmarkedIds by preferencesStore.bookmarks.collectAsStateWithLifecycle()
+    val milestones by preferencesStore.milestones.collectAsStateWithLifecycle()
+    val memoryNotes by preferencesStore.memoryNotes.collectAsStateWithLifecycle()
+    val seenRuleCards by preferencesStore.seenRuleCards.collectAsStateWithLifecycle()
+    val savedSongs by lyricsStore.songs.collectAsStateWithLifecycle()
     val ttsStatus by audioPlayer.status.collectAsStateWithLifecycle()
     val ttsEngineLabel by audioPlayer.activeEngineLabel.collectAsStateWithLifecycle()
     val cachedAudioCount by audioPlayer.cachedClipCount.collectAsStateWithLifecycle()
@@ -196,6 +229,12 @@ fun KotobaApp(
     var activeSessionItems by remember { mutableStateOf<List<RecallItem>?>(null) }
     var lastSessionStarter by remember { mutableStateOf<(suspend () -> List<RecallItem>)?>(null) }
     var shareModalTemplate by remember { mutableStateOf<ShareTemplate?>(null) }
+    var radioModalPayload by remember { mutableStateOf<Pair<String?, List<VocabEntity>?>?>(null) }
+    var dojoModalMode by remember { mutableStateOf<DojoMode?>(null) }
+    var flashcardModalPayload by remember { mutableStateOf<Pair<String, List<VocabEntity>>?>(null) }
+    var showQuickSentenceSheet by remember { mutableStateOf(false) }
+    var showAppearanceSheet by remember { mutableStateOf(false) }
+    var bedtimeRecapItems by remember { mutableStateOf<List<BedtimeRecapItem>?>(null) }
     var wordOfTheDay by remember { mutableStateOf<VocabEntity?>(null) }
     var wotdOffset by remember { mutableIntStateOf(0) }
     var displayedThemeSeed by remember { mutableStateOf(settings.themeSeed) }
@@ -226,7 +265,7 @@ fun KotobaApp(
         if (uri != null) {
             scope.launch {
                 val result = runCatching {
-                    val json = repository.exportBackupJson(settings, bookmarkedIds)
+                    val json = repository.exportBackupJson(settings, bookmarkedIds, memoryNotes)
                     withContext(Dispatchers.IO) {
                         context.contentResolver.openOutputStream(uri)?.use { out ->
                             out.write(json.toByteArray(Charsets.UTF_8))
@@ -277,54 +316,131 @@ fun KotobaApp(
         )
     }
 
-    val dueCount = remember(allFsrsStates, todayReviews) {
+    val contentIndexReady = allKana.isNotEmpty() && vocabIndex.isNotEmpty()
+    val validCardIds = remember(allKana, vocabIndex) {
+        HashSet<String>(allKana.size * 2 + vocabIndex.size).apply {
+            allKana.forEach {
+                add(it.stableId)
+                add(KanaPacingPlanner.kataCardId(it.stableId))
+            }
+            vocabIndex.forEach { add(it.stableId) }
+        }
+    }
+    // Scope-aware valid card IDs so selecting e.g. "平假名清音" tracks due cards INSIDE that scope
+    // instead of getting permanently stuck at 87% due to overdue vocab/dakuon cards outside the scope!
+    val scopedValidCardIds = remember(settings.dailyScope, allKana, vocabIndex, allFsrsStates, validCardIds) {
+        val scope = settings.dailyScope
+        val preset = scope.preset
+        when {
+            preset == DailyScopePreset.AUTO || preset == DailyScopePreset.DUE_ONLY -> validCardIds
+            preset.isKanaScope -> {
+                val cat = preset.kanaCategory
+                val rows = scope.selectedRowGroups
+                val isKata = preset.useKatakana
+                allKana
+                    .filter { k -> (cat == null || k.category == cat) && (rows.isEmpty() || k.rowGroup in rows) }
+                    .mapTo(HashSet()) { k -> if (isKata) KanaPacingPlanner.kataCardId(k.stableId) else k.stableId }
+            }
+            preset == DailyScopePreset.WEAK_ONLY -> {
+                val ids = HashSet<String>()
+                for (st in allFsrsStates) {
+                    if ((st.cardType == "KANA" || st.cardType == "KANA_KATA") && (st.lapses >= 1 || (st.reps >= 1 && st.stability < 3.0))) {
+                        ids.add(st.cardId)
+                    } else if (WeakWordsSelector.isWeakVocab(st)) {
+                        ids.add(st.cardId)
+                    }
+                }
+                ids
+            }
+            preset.jlptLevel != null -> {
+                vocabIndex.filter { it.jlptLevel == preset.jlptLevel }.mapTo(HashSet()) { it.stableId }
+            }
+            else -> validCardIds
+        }
+    }
+    val globalDueCount = remember(allFsrsStates, validCardIds, contentIndexReady, todayReviews, activeSessionItems) {
         val now = System.currentTimeMillis()
-        allFsrsStates.count { it.dueEpochMs in 1..now }
+        allFsrsStates.count {
+            it.dueEpochMs in 1..now && (!contentIndexReady || it.cardId in validCardIds)
+        }
     }
-    val masteredKana = remember(allKana, fsrsMap) {
-        allKana.count { (fsrsMap[it.stableId]?.stability ?: 0.0) >= 3.0 }
+    val dueCount = remember(allFsrsStates, scopedValidCardIds, contentIndexReady, todayReviews, activeSessionItems) {
+        val now = System.currentTimeMillis()
+        allFsrsStates.count {
+            it.dueEpochMs in 1..now && (!contentIndexReady || it.cardId in scopedValidCardIds)
+        }
     }
+    val otherScopeDueCount = (globalDueCount - dueCount).coerceAtLeast(0)
+    val kanaSnapshot = remember(allKana, fsrsMap) {
+        repository.computeKanaMasterySnapshot(allKana, fsrsMap)
+    }
+    val kanaPlan = remember(kanaSnapshot, settings.memoryPace) {
+        KanaPacingPlanner.plan(kanaSnapshot, gentlePace = settings.memoryPace == MemoryPace.GENTLE)
+    }
+    val masteredKana = kanaSnapshot.masteredHiragana
+    val masteredKatakana = kanaSnapshot.masteredKatakana
+    val (dailyBuckets30d, streakDays, total30dReviews) = remember(recentLogs) {
+        computeHeatmapStats(recentLogs, days = 30)
+    }
+
     val featuredGroups = remember(contextGroups) { contextGroups.take(4) }
     val todaySummary = remember(
         dueCount,
+        otherScopeDueCount,
         todayReviews,
+        streakDays,
         masteredKana,
+        masteredKatakana,
         allKana.size,
         masteredVocab,
         totalVocabCount,
         settings.targetRetention,
         settings.dailyNewLimit,
-        settings.studyGoal
+        settings.studyGoal,
+        kanaPlan
     ) {
         TodaySummary(
             dueCount = dueCount,
+            otherScopeDueCount = otherScopeDueCount,
             reviewedToday = todayReviews,
+            streakDays = streakDays,
             masteredKanaCount = masteredKana,
             totalKanaCount = allKana.size,
+            masteredKatakanaCount = masteredKatakana,
             masteredVocabCount = masteredVocab,
             totalVocabCount = totalVocabCount,
             targetRetention = settings.targetRetention,
             dailyQueueTarget = settings.dailyNewLimit,
-            studyGoalShortLabel = settings.studyGoal.shortLabel
+            studyGoalShortLabel = settings.studyGoal.shortLabel,
+            isPureHiraganaPhase = settings.studyGoal == StudyGoal.KANA_AND_N5 && kanaPlan.isPureHiraganaPhase,
+            kanaPhaseBadge = kanaPlan.phaseBadge,
+            kanaPhaseSubtitle = kanaPlan.phaseSubtitle
         )
     }
 
+    var tabNavJob by remember { mutableStateOf<Job?>(null) }
+
+    // Self-healing guard: if a nested horizontal gesture (Slider / LazyRow) or modal interrupts
+    // HorizontalPager mid-drag, always settle cleanly back to an exact full page (offset == 0).
+    LaunchedEffect(pagerState.isScrollInProgress, pagerState.settledPage) {
+        if (!pagerState.isScrollInProgress && abs(pagerState.currentPageOffsetFraction) > 0.001f) {
+            pagerState.animateScrollToPage(
+                page = pagerState.currentPage,
+                animationSpec = KotobaMotion.pagerSnapSpring()
+            )
+        }
+    }
+
     fun navigateToTab(tab: KotobaTab) {
-        if (tab.ordinal == pagerState.currentPage && (tab != KotobaTab.GROUPS || selectedGroup == null)) return
+        val hasStuckOffset = abs(pagerState.currentPageOffsetFraction) > 0.001f
+        if (tab.ordinal == pagerState.currentPage && !hasStuckOffset && (tab != KotobaTab.GROUPS || selectedGroup == null)) return
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         if (tab != KotobaTab.GROUPS) selectedGroup = null
-        scope.launch {
-            val target = tab.ordinal
-            val current = pagerState.currentPage
-            val dist = abs(target - current)
-            if (dist > 1) {
-                // Jump to immediate neighbor first so we never fly wildly across 2 unrelated pages
-                val staging = if (target > current) target - 1 else target + 1
-                pagerState.scrollToPage(staging)
-            }
+        tabNavJob?.cancel()
+        tabNavJob = scope.launch {
             pagerState.animateScrollToPage(
-                page = target,
-                animationSpec = KotobaMotion.pagerSnapSpring()
+                page = tab.ordinal,
+                animationSpec = KotobaMotion.tabSwitchSpring()
             )
         }
     }
@@ -362,11 +478,71 @@ fun KotobaApp(
         }
     }
 
-    val (dailyBuckets30d, streakDays, total30dReviews) = remember(recentLogs) {
-        computeHeatmapStats(recentLogs, days = 30)
+    val goshuinSeals = remember(
+        masteredKana,
+        allKana.size,
+        masteredVocab,
+        total30dReviews,
+        streakDays,
+        savedSongs.size,
+        bookmarkedIds.size,
+        milestones,
+        masteredByJlpt,
+        jlptCounts
+    ) {
+        GoshuinRegistry.evaluate(
+            GoshuinStatsInput(
+                masteredKana = masteredKana,
+                totalKana = allKana.size,
+                masteredVocab = masteredVocab,
+                totalReviews = total30dReviews,
+                streakDays = streakDays,
+                savedSongsCount = savedSongs.size,
+                bookmarkCount = bookmarkedIds.size,
+                dojoCompletedCount = milestones.dojoCompletedCount,
+                perfectSessionCount = milestones.perfectSessionCount,
+                immersionCompletedCount = milestones.immersionCompletedCount,
+                n5Mastered = masteredByJlpt[5] ?: 0,
+                n5Total = jlptCounts[5] ?: 0
+            )
+        )
+    }
+    val activeSeal = remember(goshuinSeals, settings.selectedSealId) {
+        GoshuinRegistry.resolveActiveSeal(goshuinSeals, settings.selectedSealId)
+    }
+    val unlockedSeals = remember(goshuinSeals) { goshuinSeals.filter { it.unlocked } }
+
+    fun launchHomeFlashcards() {
+        scope.launch {
+            val words = when {
+                bookmarkedIds.isNotEmpty() -> repository.getBookmarkedVocab(bookmarkedIds)
+                weakVocabCount > 0 -> repository.getWeakVocab()
+                else -> {
+                    val lvl = settings.studyGoal.jlptLevel ?: 5
+                    repository.getVocabForJlptLevel(lvl).shuffled().take(30)
+                }
+            }
+            if (words.isEmpty()) {
+                snackbarHostState.showSnackbar("当前暂无可刷词汇")
+            } else {
+                val title = when {
+                    bookmarkedIds.isNotEmpty() -> "我的生词本"
+                    weakVocabCount > 0 -> "高频错题本"
+                    else -> "JLPT N${settings.studyGoal.jlptLevel ?: 5} 精选速刷"
+                }
+                flashcardModalPayload = title to words.take(40)
+            }
+        }
     }
 
-    // Predictive Back handling for Share / Session modals & returning to Home tab smoothly
+    // Predictive Back handling for Modals & returning to Home tab smoothly
+    val anyFullScreenModalOpen =
+        activeSessionItems != null ||
+            shareModalTemplate != null ||
+            radioModalPayload != null ||
+            dojoModalMode != null ||
+            flashcardModalPayload != null
+
     BackHandler(enabled = shareModalTemplate != null) {
         shareModalTemplate = null
     }
@@ -374,27 +550,27 @@ fun KotobaApp(
         audioPlayer.stop()
         activeSessionItems = null
     }
-    BackHandler(enabled = shareModalTemplate == null && activeSessionItems == null && selectedGroup == null && pagerState.currentPage != 0) {
+    BackHandler(enabled = !anyFullScreenModalOpen && selectedGroup == null && pagerState.currentPage != 0) {
         navigateToTab(KotobaTab.TODAY)
     }
 
     // Deferred draw-phase state for background depth scale & scrim (ZERO recomposition during animation)
-    val isSessionOpen = activeSessionItems != null || shareModalTemplate != null
+    val isSessionOpen = anyFullScreenModalOpen
     val backgroundScaleState = animateFloatAsState(
-        targetValue = if (isSessionOpen) 0.96f else 1f,
-        animationSpec = tween(durationMillis = 250, easing = KotobaMotion.EmphasizedDecelerate),
+        targetValue = if (isSessionOpen) 0.95f else 1f,
+        animationSpec = tween(durationMillis = 300, easing = KotobaMotion.EmphasizedDecelerate),
         label = "bgDepthScale"
     )
     val scrimAlphaState = animateFloatAsState(
-        targetValue = if (isSessionOpen) 0.24f else 0f,
-        animationSpec = tween(durationMillis = 200, easing = KotobaMotion.StandardEasing),
+        targetValue = if (isSessionOpen) 0.28f else 0f,
+        animationSpec = tween(durationMillis = 240, easing = KotobaMotion.StandardEasing),
         label = "bgScrimAlpha"
     )
 
     val pagerFlingBehavior = PagerDefaults.flingBehavior(
         state = pagerState,
         pagerSnapDistance = PagerSnapDistance.atMost(1),
-        snapPositionalThreshold = 0.26f,
+        snapPositionalThreshold = 0.36f,
         snapAnimationSpec = KotobaMotion.pagerSnapSpring()
     )
 
@@ -427,17 +603,60 @@ fun KotobaApp(
                                     KotobaTab.TODAY -> TodayScreen(
                                         summary = todaySummary,
                                         currentStudyGoal = settings.studyGoal,
+                                        currentMemoryPace = settings.memoryPace,
+                                        currentDailyScope = settings.dailyScope,
+                                        provideAllKana = { allKana },
+                                        provideFsrsMap = { fsrsMap },
                                         jlptStages = jlptStages,
-                                        currentSeed = settings.themeSeed,
+                                        isActiveTab = currentTab == KotobaTab.TODAY &&
+                                            !isSessionOpen &&
+                                            shareModalTemplate == null &&
+                                            radioModalPayload == null &&
+                                            dojoModalMode == null &&
+                                            flashcardModalPayload == null,
                                         wordOfTheDay = wordOfTheDay,
                                         bookmarkedIds = bookmarkedIds,
+                                        weakVocabCount = weakVocabCount,
                                         featuredGroups = featuredGroups,
                                         onUpdateStudyGoal = { preferencesStore.updateStudyGoal(it) },
-                                        onCycleTheme = {
-                                            val all = KotobaThemeSeed.entries
-                                            val next = all[(all.indexOf(settings.themeSeed) + 1) % all.size]
-                                            preferencesStore.updateThemeSeed(next)
+                                        onUpdateMemoryPace = { pace ->
+                                            preferencesStore.updateMemoryPace(pace)
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    "已切换为「${pace.label}」模式（${pace.subtitle}）",
+                                                    duration = SnackbarDuration.Short
+                                                )
+                                            }
                                         },
+                                        onUpdateDailyScope = { chosen ->
+                                            preferencesStore.updateDailyScope(chosen)
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    if (chosen.isCustom) "今日范围已设为「${chosen.displayShortLabel()}」"
+                                                    else "已恢复智能自动推进",
+                                                    duration = SnackbarDuration.Short
+                                                )
+                                            }
+                                        },
+                                        onStartDailySessionWithScope = { chosen ->
+                                            val clearRemainingDueOnly = !chosen.isCustom && todayReviews >= settings.dailyNewLimit && dueCount > 0
+                                            launchSession("当前所选范围暂无可练卡片，请放宽条件或切回智能推进") {
+                                                repository.buildDailySession(
+                                                    studyGoal = settings.studyGoal,
+                                                    maxItems = settings.dailyNewLimit,
+                                                    dueOnly = clearRemainingDueOnly,
+                                                    memoryPace = settings.memoryPace,
+                                                    dailyScope = chosen,
+                                                    seenRuleCards = preferencesStore.seenRuleCards.value
+                                                )
+                                            }
+                                        },
+                                        onOpenBedtimeRecap = {
+                                            scope.launch {
+                                                bedtimeRecapItems = repository.getBedtimeRecapItems(limit = 8)
+                                            }
+                                        },
+                                        onOpenAppearance = { showAppearanceSheet = true },
                                         onOpenShare = { shareModalTemplate = ShareTemplate.DAILY },
                                         onRefreshWordOfDay = { wotdOffset += 1 },
                                         onToggleBookmark = { id ->
@@ -451,29 +670,35 @@ fun KotobaApp(
                                         },
                                         onSpeak = ::speakJapaneseWithGuidance,
                                         onStartDailySession = {
-                                            launchSession {
+                                            val activeScope = settings.dailyScope
+                                            val clearRemainingDueOnly = todayReviews >= settings.dailyNewLimit && dueCount > 0
+                                            launchSession("当前所选范围暂无待练项，已全部清空或可切回智能推进") {
                                                 repository.buildDailySession(
                                                     studyGoal = settings.studyGoal,
-                                                    maxItems = settings.dailyNewLimit
+                                                    maxItems = settings.dailyNewLimit,
+                                                    dueOnly = clearRemainingDueOnly,
+                                                    memoryPace = settings.memoryPace,
+                                                    dailyScope = activeScope,
+                                                    seenRuleCards = preferencesStore.seenRuleCards.value
                                                 )
                                             }
                                         },
                                         onOpenKanaPath = { navigateToTab(KotobaTab.PATH) },
-                                        onOpenVocabLibrary = {
-                                            selectedGroup = null
-                                            navigateToTab(KotobaTab.GROUPS)
-                                        },
                                         onOpenLyricsStudio = {
                                             selectedGroup = null
                                             openLyricsNonce += 1
                                             navigateToTab(KotobaTab.GROUPS)
                                         },
-                                        onStartKanaQuiz = {
-                                            launchSession {
-                                                repository.buildKanaQuizSession("SEION", false, 8)
-                                            }
-                                        },
+                                        onOpenAudioRadio = { radioModalPayload = null to null },
+                                        onOpenDojo = { dojoModalMode = DojoMode.CONJUGATION },
+                                        onOpenQuickSentence = { showQuickSentenceSheet = true },
+                                        onOpenFlashcards = ::launchHomeFlashcards,
                                         onStartBookmarkSession = ::startBookmarkSession,
+                                        onStartWeakWordsSession = ::startWeakWordsSession,
+                                        onOpenAllGroups = {
+                                            selectedGroup = null
+                                            navigateToTab(KotobaTab.GROUPS)
+                                        },
                                         onOpenGroup = { group ->
                                             selectedGroup = group
                                             navigateToTab(KotobaTab.GROUPS)
@@ -483,21 +708,38 @@ fun KotobaApp(
                                     KotobaTab.PATH -> PathScreen(
                                         allKana = allKana,
                                         jlptStages = jlptStages,
+                                        currentStudyGoal = settings.studyGoal,
                                         fsrsMap = fsrsMap,
+                                        memoryNotes = memoryNotes,
                                         onSpeak = ::speakJapaneseWithGuidance,
-                                        onToggleKanaMaster = { stableId ->
-                                            scope.launch { repository.toggleKanaQuickMaster(stableId) }
+                                        onSaveMemoryNote = { cardId, note ->
+                                            preferencesStore.saveMemoryNote(cardId, note)
+                                        },
+                                        onToggleKanaMaster = { stableId, useKata ->
+                                            scope.launch { repository.toggleKanaQuickMaster(stableId, useKatakana = useKata) }
                                         },
                                         onStartKanaQuiz = { category, useKatakana ->
                                             launchSession {
-                                                repository.buildKanaQuizSession(category, useKatakana, 10)
+                                                repository.buildKanaQuizSession(category, useKatakana, 8)
+                                            }
+                                        },
+                                        onStartConfusableTriplet = { stableId, useKatakana ->
+                                            launchSession("该假名暂无易混三胞胎组") {
+                                                repository.buildConfusableTripletSession(stableId, useKatakana)
+                                            }
+                                        },
+                                        onStartSingleKanaWriteVerify = { stableId, useKatakana ->
+                                            launchSession {
+                                                repository.buildSingleKanaWriteVerifySession(stableId, useKatakana)
                                             }
                                         },
                                         onStartJlptSession = { level ->
                                             launchSession {
                                                 repository.buildJlptLevelSession(level, settings.dailyNewLimit)
                                             }
-                                        }
+                                        },
+                                        onOpenKatakanaDojo = { dojoModalMode = DojoMode.KATAKANA },
+                                        onOpenConjugationDojo = { dojoModalMode = DojoMode.CONJUGATION }
                                     )
 
                                     KotobaTab.GROUPS -> GroupsScreen(
@@ -538,6 +780,13 @@ fun KotobaApp(
                                                 repository.buildVocabIdsSession(vocabIds, maxItems = 25)
                                             }
                                         },
+                                        onOpenQuickSentence = { showQuickSentenceSheet = true },
+                                        onOpenFlashcards = { title, words ->
+                                            flashcardModalPayload = title to words
+                                        },
+                                        onOpenRadio = { title, words ->
+                                            radioModalPayload = title to words
+                                        },
                                         onShowMessage = { msg ->
                                             scope.launch {
                                                 snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
@@ -549,6 +798,8 @@ fun KotobaApp(
                                         allStates = allFsrsStates,
                                         recentLogs = recentLogs,
                                         jlptStages = jlptStages,
+                                        goshuinSeals = goshuinSeals,
+                                        activeSealId = activeSeal.id,
                                         totalKanaCount = allKana.size,
                                         totalCards = allKana.size + totalVocabCount,
                                         bookmarkCount = bookmarkedIds.size,
@@ -559,7 +810,16 @@ fun KotobaApp(
                                         storageStats = audioStorageStats,
                                         downloadProgress = packDownloadProgress,
                                         settings = settings,
+                                        kanaSnapshot = kanaSnapshot,
+                                        masteredVocabCount = masteredVocab,
+                                        todayReviewCount = todayReviews,
+                                        onSelectGoshuinSeal = { seal ->
+                                            if (seal.unlocked) {
+                                                preferencesStore.updateSelectedSealId(seal.id)
+                                            }
+                                        },
                                         onUpdateStudyGoal = { preferencesStore.updateStudyGoal(it) },
+                                        onUpdateMemoryPace = { preferencesStore.updateMemoryPace(it) },
                                         onUpdateDailyNewLimit = { preferencesStore.updateDailyNewLimit(it) },
                                         onUpdateRetention = { preferencesStore.updateTargetRetention(it) },
                                         onUpdateThemeSeed = { preferencesStore.updateThemeSeed(it) },
@@ -616,7 +876,39 @@ fun KotobaApp(
                                         },
                                         onStartBookmarkSession = ::startBookmarkSession,
                                         onStartWeakWordsSession = ::startWeakWordsSession,
-                                        onOpenShareStreak = { shareModalTemplate = ShareTemplate.STREAK }
+                                        onOpenAppearance = { showAppearanceSheet = true },
+                                        onOpenShareStreak = { shareModalTemplate = ShareTemplate.STREAK },
+                                        onOpenShareWithTemplate = { tpl -> shareModalTemplate = tpl },
+                                        onNavigateForSealAction = { seal ->
+                                            when (seal.id) {
+                                                "dojo_master" -> dojoModalMode = DojoMode.CONJUGATION
+                                                "lyrics_poet" -> {
+                                                    openLyricsNonce++
+                                                    scope.launch {
+                                                        pagerState.animateScrollToPage(
+                                                            page = KotobaTab.GROUPS.ordinal,
+                                                            animationSpec = KotobaMotion.tabSwitchSpring()
+                                                        )
+                                                    }
+                                                }
+                                                "first_sound", "kana_complete" -> {
+                                                    scope.launch {
+                                                        pagerState.animateScrollToPage(
+                                                            page = KotobaTab.PATH.ordinal,
+                                                            animationSpec = KotobaMotion.tabSwitchSpring()
+                                                        )
+                                                    }
+                                                }
+                                                else -> {
+                                                    scope.launch {
+                                                        pagerState.animateScrollToPage(
+                                                            page = KotobaTab.TODAY.ordinal,
+                                                            animationSpec = KotobaMotion.tabSwitchSpring()
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     )
                                 }
                             }
@@ -640,19 +932,43 @@ fun KotobaApp(
                     if (isWideScreen) {
                         Row(modifier = Modifier.fillMaxSize()) {
                             NavigationRail(
-                                containerColor = atmosphere.navBarBg
+                                containerColor = MaterialTheme.colorScheme.surface
                             ) {
+                                val railColors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                                 KotobaTab.entries.forEach { tab ->
+                                    val selected = currentTab == tab
+                                    val iconScale by animateFloatAsState(
+                                        targetValue = if (selected) 1.06f else 1f,
+                                        animationSpec = KotobaMotion.expressiveSpatialSpring(),
+                                        label = "railIconScale_${tab.name}"
+                                    )
                                     NavigationRailItem(
-                                        selected = currentTab == tab,
+                                        selected = selected,
                                         onClick = { navigateToTab(tab) },
-                                        icon = { Icon(tab.icon(), contentDescription = tab.label) },
+                                        colors = railColors,
+                                        icon = {
+                                            Icon(
+                                                imageVector = tab.icon(selected),
+                                                contentDescription = tab.label,
+                                                modifier = Modifier.graphicsLayer {
+                                                    scaleX = iconScale
+                                                    scaleY = iconScale
+                                                }
+                                            )
+                                        },
                                         label = { Text(tab.label, maxLines = 1) }
                                     )
                                 }
                             }
                             Scaffold(
                                 containerColor = Color.Transparent,
+                                contentColor = MaterialTheme.colorScheme.onBackground,
                                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                                 snackbarHost = { SnackbarHost(snackbarHostState) },
                                 modifier = Modifier.weight(1f).fillMaxHeight()
@@ -663,27 +979,44 @@ fun KotobaApp(
                     } else {
                         Scaffold(
                             containerColor = Color.Transparent,
+                            contentColor = MaterialTheme.colorScheme.onBackground,
                             contentWindowInsets = WindowInsets(0, 0, 0, 0),
                             snackbarHost = { SnackbarHost(snackbarHostState) },
                             bottomBar = {
-                                Column {
-                                    if (atmosphere.navBarDividerWidth > 0.dp) {
-                                        HorizontalDivider(
-                                            thickness = atmosphere.navBarDividerWidth,
-                                            color = atmosphere.navBarDividerColor
+                                NavigationBar(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    tonalElevation = 0.dp
+                                ) {
+                                    val navColors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                        indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    KotobaTab.entries.forEach { tab ->
+                                        val selected = currentTab == tab
+                                        val iconScale by animateFloatAsState(
+                                            targetValue = if (selected) 1.06f else 1f,
+                                            animationSpec = KotobaMotion.expressiveSpatialSpring(),
+                                            label = "navIconScale_${tab.name}"
                                         )
-                                    }
-                                    NavigationBar(
-                                        containerColor = atmosphere.navBarBg
-                                    ) {
-                                        KotobaTab.entries.forEach { tab ->
-                                            NavigationBarItem(
-                                                selected = currentTab == tab,
-                                                onClick = { navigateToTab(tab) },
-                                                icon = { Icon(tab.icon(), contentDescription = tab.label) },
-                                                label = { Text(tab.label, maxLines = 1, softWrap = false) }
-                                            )
-                                        }
+                                        NavigationBarItem(
+                                            selected = selected,
+                                            onClick = { navigateToTab(tab) },
+                                            colors = navColors,
+                                            icon = {
+                                                Icon(
+                                                    imageVector = tab.icon(selected),
+                                                    contentDescription = tab.label,
+                                                    modifier = Modifier.graphicsLayer {
+                                                        scaleX = iconScale
+                                                        scaleY = iconScale
+                                                    }
+                                                )
+                                            },
+                                            label = { Text(tab.label, maxLines = 1, softWrap = false) }
+                                        )
                                     }
                                 }
                             }
@@ -705,108 +1038,196 @@ fun KotobaApp(
                         }
                 )
 
-                // Material 3 Full-Screen Modal Rise-Up Transition for Active Recall Session
-                AnimatedVisibility(
-                    visible = activeSessionItems != null,
-                    enter = KotobaMotion.sessionEnter,
-                    exit = KotobaMotion.sessionExit
-                ) {
-                    activeSessionItems?.let { session ->
-                        SessionScreen(
-                            items = session,
-                            targetRetention = settings.targetRetention,
-                            autoSpeak = settings.autoSpeak,
-                            slowSpeechDefault = settings.slowSpeechDefault,
-                            bookmarkedIds = bookmarkedIds,
-                            fsrsScheduler = repository.fsrsScheduler,
-                            recallEngine = repository.recallEngine,
-                            onToggleBookmark = { id -> preferencesStore.toggleBookmark(id) },
-                            onSpeak = ::speakJapaneseWithGuidance,
-                            onRateItem = { item, rating ->
-                                repository.recordReview(item, rating, settings.targetRetention)
-                            },
-                            onUndoReview = { receipt ->
-                                repository.undoReview(receipt)
-                            },
-                            onStartAnotherRound = lastSessionStarter?.let { starter ->
-                                {
-                                    audioPlayer.stop()
-                                    launchSession("当前阶段暂无更多可复习卡片") { starter() }
-                                }
-                            },
-                            onOpenShare = {
+                // Material 3 Full-Screen Modal Rise-Up & Smooth Retreat Transitions
+                // (Retains last non-null payload across exit frames so screens glide out cleanly instead of snapping away!)
+                AnimatedModalOverlay(target = activeSessionItems) { session ->
+                    SessionScreen(
+                        items = session,
+                        targetRetention = settings.targetRetention,
+                        autoSpeak = settings.autoSpeak,
+                        slowSpeechDefault = settings.slowSpeechDefault,
+                        gentlePace = settings.memoryPace == MemoryPace.GENTLE,
+                        bookmarkedIds = bookmarkedIds,
+                        memoryNotes = memoryNotes,
+                        fsrsScheduler = repository.fsrsScheduler,
+                        recallEngine = repository.recallEngine,
+                        onToggleBookmark = { id -> preferencesStore.toggleBookmark(id) },
+                        onSaveMemoryNote = { cardId, note -> preferencesStore.saveMemoryNote(cardId, note) },
+                        onMarkRuleSeen = { ruleId -> preferencesStore.markRuleCardSeen(ruleId) },
+                        onSpeak = ::speakJapaneseWithGuidance,
+                        onRateItem = { item, rating ->
+                            repository.recordReview(item, rating, settings.targetRetention)
+                        },
+                        onUndoReview = { receipt ->
+                            repository.undoReview(receipt)
+                        },
+                        onStartAnotherRound = lastSessionStarter?.let { starter ->
+                            {
                                 audioPlayer.stop()
-                                activeSessionItems = null
-                                shareModalTemplate = ShareTemplate.DAILY
-                            },
-                            onClose = {
-                                audioPlayer.stop()
-                                activeSessionItems = null
+                                launchSession("当前阶段暂无更多可复习卡片") { starter() }
                             }
-                        )
-                    }
+                        },
+                        onOpenShare = {
+                            audioPlayer.stop()
+                            activeSessionItems = null
+                            shareModalTemplate = ShareTemplate.DAILY
+                        },
+                        onClose = {
+                            audioPlayer.stop()
+                            activeSessionItems = null
+                        }
+                    )
                 }
 
                 // Material 3 Full-Screen Rise-Up Share Poster Studio
-                AnimatedVisibility(
-                    visible = shareModalTemplate != null,
-                    enter = KotobaMotion.sessionEnter,
-                    exit = KotobaMotion.sessionExit
-                ) {
-                    shareModalTemplate?.let { tpl ->
-                        val shareStats = remember(
-                            todayReviews,
-                            streakDays,
-                            total30dReviews,
-                            dailyBuckets30d,
-                            masteredVocab,
-                            totalVocabCount,
-                            masteredKana,
-                            allKana.size,
-                            settings.studyGoal,
-                            settings.targetRetention,
-                            jlptStages,
-                            wordOfTheDay
-                        ) {
-                            ShareStatsData(
-                                todayReviews = todayReviews,
-                                streakDays = streakDays,
-                                total30dReviews = total30dReviews,
-                                dailyBuckets30d = dailyBuckets30d,
-                                masteredVocab = masteredVocab,
-                                totalVocab = totalVocabCount,
-                                masteredKana = masteredKana,
-                                totalKana = allKana.size,
-                                studyGoalLabel = settings.studyGoal.label,
-                                targetRetention = settings.targetRetention,
-                                jlptStages = jlptStages,
-                                wordOfTheDay = wordOfTheDay
-                            )
-                        }
-                        val defaultPosterStyle = remember(displayedThemeSeed, darkTheme) {
-                            when (displayedThemeSeed) {
-                                KotobaThemeSeed.WASHI_BAMBOO -> if (darkTheme) SharePosterStyle.BAMBOO_NIGHT else SharePosterStyle.WASHI
-                                KotobaThemeSeed.SAKURA_WASHI -> SharePosterStyle.SAKURA
-                                KotobaThemeSeed.AIZOME_INDIGO -> SharePosterStyle.INDIGO
-                                KotobaThemeSeed.MOMIJI_CLAY -> SharePosterStyle.MOMIJI_LACQUER
-                                KotobaThemeSeed.DYNAMIC -> if (darkTheme) SharePosterStyle.KINTSUGI_NOIR else SharePosterStyle.WASHI
-                            }
-                        }
-                        ShareScreen(
-                            stats = shareStats,
-                            initialTemplate = tpl,
-                            initialStyle = defaultPosterStyle,
-                            onShowMessage = { msg ->
-                                scope.launch {
-                                    snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
-                                }
-                            },
-                            onClose = { shareModalTemplate = null }
+                AnimatedModalOverlay(target = shareModalTemplate) { tpl ->
+                    val shareStats = remember(
+                        todayReviews,
+                        streakDays,
+                        total30dReviews,
+                        dailyBuckets30d,
+                        masteredVocab,
+                        totalVocabCount,
+                        masteredKana,
+                        allKana.size,
+                        settings.studyGoal,
+                        settings.targetRetention,
+                        jlptStages,
+                        wordOfTheDay,
+                        activeSeal
+                    ) {
+                        ShareStatsData(
+                            todayReviews = todayReviews,
+                            streakDays = streakDays,
+                            total30dReviews = total30dReviews,
+                            dailyBuckets30d = dailyBuckets30d,
+                            masteredVocab = masteredVocab,
+                            totalVocab = totalVocabCount,
+                            masteredKana = masteredKana,
+                            totalKana = allKana.size,
+                            studyGoalLabel = settings.studyGoal.label,
+                            targetRetention = settings.targetRetention,
+                            jlptStages = jlptStages,
+                            wordOfTheDay = wordOfTheDay,
+                            sealId = activeSeal.id,
+                            sealChars = activeSeal.stampChars,
+                            sealTitle = activeSeal.title
                         )
                     }
+                    ShareScreen(
+                        stats = shareStats,
+                        unlockedSeals = unlockedSeals,
+                        selectedSealId = activeSeal.id,
+                        onSelectSeal = { preferencesStore.updateSelectedSealId(it) },
+                        initialTemplate = tpl,
+                        initialSeed = displayedThemeSeed,
+                        initialDark = darkTheme,
+                        onShowMessage = { msg ->
+                            scope.launch {
+                                snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
+                            }
+                        },
+                        onClose = { shareModalTemplate = null }
+                    )
                 }
 
-                // 120Hz GPU-accelerated Japanese Ink-Wash Curtain for smooth theme transitions
+                // 🎧 Audio Immersion Loop Radio Modal (Foreground only, 0 Service)
+                AnimatedModalOverlay(target = radioModalPayload) { (customTitle, customWords) ->
+                    AudioRadioScreen(
+                        repository = repository,
+                        bookmarkedIds = bookmarkedIds,
+                        initialCustomTitle = customTitle,
+                        initialCustomWords = customWords,
+                        initialSource = RadioSource.TODAY_FOCUS,
+                        onToggleBookmark = { id -> preferencesStore.toggleBookmark(id) },
+                        onSpeak = ::speakJapaneseWithGuidance,
+                        onStopAudio = { audioPlayer.stop() },
+                        onCompletedSession = { preferencesStore.incrementImmersionCompleted() },
+                        onClose = {
+                            audioPlayer.stop()
+                            radioModalPayload = null
+                        }
+                    )
+                }
+
+                // ⚔️ Conjugation & Katakana Dojo Modal
+                AnimatedModalOverlay(target = dojoModalMode) { mode ->
+                    DojoScreen(
+                        repository = repository,
+                        allKana = allKana,
+                        initialMode = mode,
+                        autoSpeak = settings.autoSpeak,
+                        onSpeak = ::speakJapaneseWithGuidance,
+                        onRoundCompleted = { preferencesStore.incrementDojoCompleted() },
+                        onClose = {
+                            audioPlayer.stop()
+                            dojoModalMode = null
+                        }
+                    )
+                }
+
+                // 🃏 One-Handed 3D Swipe Flashcards Modal
+                AnimatedModalOverlay(target = flashcardModalPayload) { (deckTitle, words) ->
+                    FlashcardDeckScreen(
+                        deckTitle = deckTitle,
+                        initialWords = words,
+                        bookmarkedIds = bookmarkedIds,
+                        autoSpeak = settings.autoSpeak,
+                        onToggleBookmark = { id -> preferencesStore.toggleBookmark(id) },
+                        onSpeak = ::speakJapaneseWithGuidance,
+                        onRecordSwipe = { vocab, remembered ->
+                            scope.launch {
+                                repository.recordFlashcardSwipe(vocab, remembered, settings.targetRetention)
+                            }
+                        },
+                        onClose = {
+                            audioPlayer.stop()
+                            flashcardModalPayload = null
+                        }
+                    )
+                }
+
+                // 🔍 Quick Offline Sentence Furigana & Lookup Bottom Sheet
+                if (showQuickSentenceSheet) {
+                    QuickSentenceSheet(
+                        repository = repository,
+                        bookmarkedIds = bookmarkedIds,
+                        onToggleBookmark = { id -> preferencesStore.toggleBookmark(id) },
+                        onBatchBookmark = { ids -> preferencesStore.addBookmarks(ids) },
+                        onSpeak = ::speakJapaneseWithGuidance,
+                        onShowMessage = { msg ->
+                            scope.launch {
+                                snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
+                            }
+                        },
+                        onDismiss = { showQuickSentenceSheet = false }
+                    )
+                }
+
+                // 🌙 60-Second Zero-Stress Bedtime Recap Sheet
+                bedtimeRecapItems?.let { recapList ->
+                    BedtimeRecapSheet(
+                        items = recapList,
+                        memoryNotes = memoryNotes,
+                        onSpeak = ::speakJapaneseWithGuidance,
+                        onStopAudio = { audioPlayer.stop() },
+                        onDismiss = { bedtimeRecapItems = null }
+                    )
+                }
+
+                // 🎨 1-Tap Live Appearance & Palette Quick Sheet (Instant live preview behind sheet!)
+                if (showAppearanceSheet) {
+                    AppearanceQuickSheet(
+                        currentSeed = settings.themeSeed,
+                        currentDarkMode = settings.darkMode,
+                        onSelectSeed = { preferencesStore.updateThemeSeed(it) },
+                        onSelectDarkMode = { preferencesStore.updateDarkMode(it) },
+                        onOpenSharePoster = { shareModalTemplate = ShareTemplate.DAILY },
+                        onDismiss = { showAppearanceSheet = false }
+                    )
+                }
+
+                // 120Hz GPU-accelerated Theme Sync Curtain
                 ThemeTransitionCurtain(
                     targetSeed = settings.themeSeed,
                     displayedSeed = displayedThemeSeed,
@@ -815,3 +1236,29 @@ fun KotobaApp(
             }
         }
     }
+
+/**
+ * Retains the last non-null modal payload while [AnimatedVisibility] plays its exit transition
+ * so full-screen modals glide smoothly down & fade out instead of vanishing on frame 0.
+ */
+@Composable
+private fun <T : Any> AnimatedModalOverlay(
+    target: T?,
+    enter: EnterTransition = KotobaMotion.sessionEnter,
+    exit: ExitTransition = KotobaMotion.sessionExit,
+    content: @Composable (T) -> Unit
+) {
+    var cached by remember { mutableStateOf(target) }
+    if (target != null) {
+        cached = target
+    }
+    AnimatedVisibility(
+        visible = target != null,
+        enter = enter,
+        exit = exit
+    ) {
+        cached?.let { value ->
+            content(value)
+        }
+    }
+}

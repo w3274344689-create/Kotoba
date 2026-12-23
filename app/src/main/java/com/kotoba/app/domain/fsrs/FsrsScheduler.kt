@@ -63,30 +63,39 @@ class FsrsScheduler(
         val label: String
 
         if (card.state == CardLearningState.NEW || card.stability <= 0.0) {
-            nextS = initStability(rating, w)
-            nextD = initDifficulty(rating, w)
+            nextD = initDayZeroDifficulty(rating, w)
             when (rating) {
                 ReviewRating.AGAIN -> {
+                    nextS = initStability(ReviewRating.AGAIN, w)
                     nextState = CardLearningState.LEARNING
                     intervalDays = 10.0 / (24.0 * 60.0)
                     dueMs = nowEpochMs + 10 * MS_PER_MINUTE
                     label = "10分钟"
                 }
                 ReviewRating.HARD -> {
+                    // Deliberately stays below 3.0 mastery & D < 6.5 so honest first-time learners
+                    // get a gentle 12-hour check-in without being falsely pushed into Weak Words.
+                    nextS = DAY_ZERO_HARD_STABILITY
                     nextState = CardLearningState.LEARNING
                     intervalDays = 12.0 / 24.0
                     dueMs = nowEpochMs + 12 * MS_PER_HOUR
                     label = "12小时"
                 }
                 ReviewRating.GOOD -> {
+                    // Overnight sleep-consolidation lock: S = 1.35 (< 3.0 mastery bar) + 1 day due.
+                    // Day-1 successful recall naturally elevates stability past 3.0 for true mastery.
+                    nextS = DAY_ZERO_GOOD_STABILITY
                     nextState = CardLearningState.REVIEW
-                    intervalDays = max(1.0, nextIntervalDays(nextS, targetRetention).roundToInt().toDouble())
-                    dueMs = nowEpochMs + (intervalDays * MS_PER_DAY).toLong()
+                    intervalDays = 1.0
+                    dueMs = nowEpochMs + MS_PER_DAY.toLong()
                     label = formatDays(intervalDays)
                 }
                 ReviewRating.EASY -> {
+                    // Verified skip for genuinely already-known cards: crosses mastery cleanly at 4 days
+                    // instead of overshooting 16 days with zero testing.
+                    nextS = DAY_ZERO_EASY_STABILITY
                     nextState = CardLearningState.REVIEW
-                    intervalDays = max(2.0, nextIntervalDays(nextS, targetRetention).roundToInt().toDouble())
+                    intervalDays = max(3.0, min(4.0, nextIntervalDays(nextS, targetRetention).roundToInt().toDouble()))
                     dueMs = nowEpochMs + (intervalDays * MS_PER_DAY).toLong()
                     label = formatDays(intervalDays)
                 }
@@ -109,15 +118,35 @@ class FsrsScheduler(
                 dueMs = nowEpochMs + 10 * MS_PER_MINUTE
                 label = "10分钟"
             } else {
-                val hardPenalty = if (rating == ReviewRating.HARD) w[15] else 1.0
-                val easyBonus = if (rating == ReviewRating.EASY) w[16] else 1.0
-                val sInc = exp(w[8]) *
-                    (11.0 - card.difficulty) *
-                    card.stability.pow(-w[9]) *
-                    (exp(w[10] * (1.0 - r)) - 1.0) *
-                    hardPenalty *
-                    easyBonus
-                nextS = max(card.stability * 1.02, card.stability * (1.0 + sInc))
+                val isSameDay = elapsedDays < 1.0
+                if (isSameDay) {
+                    // Official FSRS-5 short-term stability update using w[17], w[18]
+                    val shortTermS = card.stability * exp(w[17] * (rating.value - 3.0 + w[18]))
+                    val graduatingOrRecovering =
+                        card.state == CardLearningState.LEARNING ||
+                            card.state == CardLearningState.RELEARNING ||
+                            card.stability < DAY_ZERO_GOOD_STABILITY
+                    nextS = when {
+                        graduatingOrRecovering && rating == ReviewRating.GOOD ->
+                            max(DAY_ZERO_GOOD_STABILITY, min(2.4, max(card.stability * 1.15, shortTermS)))
+                        graduatingOrRecovering && rating == ReviewRating.EASY ->
+                            max(DAY_ZERO_EASY_STABILITY * 0.8, min(4.5, shortTermS))
+                        rating == ReviewRating.HARD ->
+                            max(card.stability * 1.10, shortTermS)
+                        else ->
+                            max(card.stability * 1.05, shortTermS)
+                    }
+                } else {
+                    val hardPenalty = if (rating == ReviewRating.HARD) w[15] else 1.0
+                    val easyBonus = if (rating == ReviewRating.EASY) w[16] else 1.0
+                    val sInc = exp(w[8]) *
+                        (11.0 - card.difficulty) *
+                        card.stability.pow(-w[9]) *
+                        (exp(w[10] * (1.0 - r)) - 1.0) *
+                        hardPenalty *
+                        easyBonus
+                    nextS = max(card.stability * 1.02, card.stability * (1.0 + sInc))
+                }
                 nextState = CardLearningState.REVIEW
 
                 val rawDays = nextIntervalDays(nextS, targetRetention)
@@ -161,6 +190,16 @@ class FsrsScheduler(
         return d.coerceIn(1.0, 10.0)
     }
 
+    private fun initDayZeroDifficulty(rating: ReviewRating, w: DoubleArray): Double {
+        val base = initDifficulty(rating, w)
+        return when (rating) {
+            // Keep first-day HARD below WeakWordsSelector's 6.5 threshold so beginners aren't
+            // falsely penalized into the Mistake Notebook on their first exposure.
+            ReviewRating.HARD -> min(base, 6.45)
+            else -> base
+        }
+    }
+
     private fun nextDifficulty(currentD: Double, rating: ReviewRating, w: DoubleArray): Double {
         val deltaD = -w[6] * (rating.value - 3.0)
         val damped = currentD + deltaD * (10.0 - currentD) / 9.0
@@ -179,6 +218,10 @@ class FsrsScheduler(
     }
 
     companion object {
+        const val DAY_ZERO_HARD_STABILITY = 0.85
+        const val DAY_ZERO_GOOD_STABILITY = 1.35
+        const val DAY_ZERO_EASY_STABILITY = 4.20
+
         private const val MS_PER_MINUTE = 60_000L
         private const val MS_PER_HOUR = 3_600_000L
         private const val MS_PER_DAY = 86_400_000.0

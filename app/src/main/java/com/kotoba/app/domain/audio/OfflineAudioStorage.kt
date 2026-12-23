@@ -54,7 +54,7 @@ data class PackDownloadProgress(
 class OfflineAudioStorage(
     val offlinePacksDir: File,
     val autoCacheDir: File,
-    private val autoCacheMaxBytes: Long = 30L * 1024L * 1024L
+    private val autoCacheMaxBytes: Long = DEFAULT_AUTO_CACHE_MAX_BYTES
 ) {
     init {
         offlinePacksDir.mkdirs()
@@ -214,6 +214,46 @@ class OfflineAudioStorage(
         }
     }
 
+    /**
+     * Sweeps interrupted .tmp files, corrupted tiny clips, enforces the 20 MB Tier-2 LRU cap,
+     * and garbage-collects unreferenced orphan Tier-1 clips when no download is running.
+     */
+    fun runStorageHousekeeping(gcOrphanPackClips: Boolean = false) {
+        autoCacheDir.listFiles()?.forEach { f ->
+            if (!f.isFile) return@forEach
+            if (f.name.endsWith(".tmp") || (f.name.endsWith(".mp3") && f.length() <= MIN_AUDIO_BYTES)) {
+                f.delete()
+            }
+        }
+        pruneAutoCacheIfNeeded()
+
+        if (gcOrphanPackClips) {
+            val referenced = HashSet<String>()
+            offlinePacksDir.listFiles()?.forEach { f ->
+                if (f.isFile && f.name.startsWith("manifest_") && f.name.endsWith(".idx")) {
+                    runCatching {
+                        f.readLines(Charsets.UTF_8).forEach { line ->
+                            val h = line.trim()
+                            if (h.isNotEmpty()) referenced.add(h)
+                        }
+                    }
+                }
+            }
+            offlinePacksDir.listFiles()?.forEach { f ->
+                if (!f.isFile) return@forEach
+                when {
+                    f.name.endsWith(".tmp") -> f.delete()
+                    f.name.endsWith(".mp3") -> {
+                        val hash = f.name.removeSuffix(".mp3")
+                        if (f.length() <= MIN_AUDIO_BYTES || hash !in referenced) {
+                            f.delete()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fun countAvailableOffline(texts: List<String>): Int {
         if (texts.isEmpty()) return 0
         val packFiles = offlinePacksDir.listFiles()?.asSequence()
@@ -291,6 +331,7 @@ class OfflineAudioStorage(
 
     companion object {
         const val MIN_AUDIO_BYTES = 400L
+        const val DEFAULT_AUTO_CACHE_MAX_BYTES = 20L * 1024L * 1024L
 
         fun formatMegabytes(bytes: Long): String {
             if (bytes <= 0L) return "0 MB"

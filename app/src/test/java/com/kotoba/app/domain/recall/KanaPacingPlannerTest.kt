@@ -1,46 +1,87 @@
 package com.kotoba.app.domain.recall
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KanaPacingPlannerTest {
 
+    private fun snapshot(
+        hiraSeionMastered: Int = 0,
+        hiraDakuonMastered: Int = 0,
+        hiraYouonMastered: Int = 0,
+        hiraInFlight: Int = 0,
+        kataSeionMastered: Int = 0,
+        kataExtMastered: Int = 0,
+        kataInFlight: Int = 0
+    ) = KanaMasterySnapshot(
+        hiraSeionTotal = 46,
+        hiraSeionMastered = hiraSeionMastered,
+        hiraDakuonTotal = 25,
+        hiraDakuonMastered = hiraDakuonMastered,
+        hiraYouonTotal = 33,
+        hiraYouonMastered = hiraYouonMastered,
+        hiraInFlight = hiraInFlight,
+        kataSeionTotal = 46,
+        kataSeionMastered = kataSeionMastered,
+        kataExtTotal = 58,
+        kataExtMastered = kataExtMastered,
+        kataInFlight = kataInFlight
+    )
+
     @Test
-    fun freshBeginnerFocusesOnSeionAndBlocksNewVocab() {
-        val plan = KanaPacingPlanner.plan(seionTotal = 46, seionMastered = 0, introducedUnmasteredKana = 0)
-        assertEquals(KanaPacingPlan.Phase.SEION_FOCUS, plan.phase)
-        assertEquals(KanaPacingPlanner.MAX_NEW_KANA_PER_SESSION, plan.newKanaQuota)
-        assertEquals(0, plan.newVocabQuota)
+    fun blocksNewVocabUntilAll104HiraganaMastered() {
+        val seion = KanaPacingPlanner.plan(snapshot(hiraSeionMastered = 45))
+        assertEquals(KanaPacingPlan.Phase.HIRA_SEION, seion.phase)
+        assertEquals(0, seion.newVocabQuota)
+        assertTrue(seion.isPureHiraganaPhase)
+
+        val dakuon = KanaPacingPlanner.plan(snapshot(hiraSeionMastered = 46, hiraDakuonMastered = 10))
+        assertEquals(KanaPacingPlan.Phase.HIRA_DAKUON, dakuon.phase)
+        assertEquals("DAKUON", dakuon.targetKanaCategory)
+        assertEquals(0, dakuon.newVocabQuota)
+
+        val youon = KanaPacingPlanner.plan(snapshot(hiraSeionMastered = 46, hiraDakuonMastered = 25, hiraYouonMastered = 32))
+        assertEquals(KanaPacingPlan.Phase.HIRA_YOUON, youon.phase)
+        assertEquals("YOUON", youon.targetKanaCategory)
+        assertEquals(0, youon.newVocabQuota)
     }
 
     @Test
-    fun inFlightWindowCapsNewKanaToAvoidPileUp() {
-        val almostFull = KanaPacingPlanner.plan(46, 3, introducedUnmasteredKana = 7)
-        assertEquals(1, almostFull.newKanaQuota)
-        val full = KanaPacingPlanner.plan(46, 3, introducedUnmasteredKana = 12)
+    fun afterAll104HiraganaMastered_unlocksNonKatakanaN5VocabAndParallelKatakana() {
+        val plan = KanaPacingPlanner.plan(snapshot(hiraSeionMastered = 46, hiraDakuonMastered = 25, hiraYouonMastered = 33))
+        assertEquals(KanaPacingPlan.Phase.VOCAB_AND_KATA_SEION, plan.phase)
+        assertFalse(plan.isPureHiraganaPhase)
+        assertTrue(plan.targetKatakana)
+        assertFalse(plan.allowKatakanaVocab)
+        assertTrue(plan.newVocabQuota > 0)
+        assertEquals(KanaPacingPlanner.PARALLEL_KATA_NEW_QUOTA, plan.newKanaQuota)
+    }
+
+    @Test
+    fun afterKatakanaSeionMastered_unlocksKatakanaLoanwordVocab() {
+        val plan = KanaPacingPlanner.plan(
+            snapshot(hiraSeionMastered = 46, hiraDakuonMastered = 25, hiraYouonMastered = 33, kataSeionMastered = 46)
+        )
+        assertEquals(KanaPacingPlan.Phase.VOCAB_AND_KATA_EXT, plan.phase)
+        assertTrue(plan.allowKatakanaVocab)
+        assertTrue(plan.targetKatakana)
+    }
+
+    @Test
+    fun gentlePaceCapsInFlightWindowAndNewKana() {
+        val gentle = KanaPacingPlanner.plan(snapshot(hiraInFlight = 3), gentlePace = true)
+        assertEquals(2, gentle.newKanaQuota)
+        val full = KanaPacingPlanner.plan(snapshot(hiraInFlight = 5), gentlePace = true)
         assertEquals(0, full.newKanaQuota)
     }
 
     @Test
-    fun halfwayThroughSeionBlendsSmallVocabQuota() {
-        val plan = KanaPacingPlanner.plan(46, seionMastered = 23, introducedUnmasteredKana = 2)
-        assertEquals(KanaPacingPlan.Phase.SEION_BLEND, plan.phase)
-        assertEquals(KanaPacingPlanner.BLEND_VOCAB_QUOTA, plan.newVocabQuota)
-        assertTrue(plan.newKanaQuota > 0)
-    }
-
-    @Test
-    fun afterAllSeionMasteredFreeMixUnlocksVocab() {
-        val plan = KanaPacingPlanner.plan(46, seionMastered = 46, introducedUnmasteredKana = 0)
-        assertEquals(KanaPacingPlan.Phase.FREE_MIX, plan.phase)
-        assertEquals(Int.MAX_VALUE, plan.newVocabQuota)
-        assertEquals(KanaPacingPlanner.POST_SEION_NEW_KANA, plan.newKanaQuota)
-    }
-
-    @Test
-    fun categoryRankOrdersSeionBeforeDakuonBeforeYouon() {
-        val sorted = listOf("YOUON", "SEION", "DAKUON").sortedBy { KanaPacingPlanner.categoryRank(it) }
-        assertEquals(listOf("SEION", "DAKUON", "YOUON"), sorted)
+    fun containsKatakanaDetectsLoanwordsAndChoon() {
+        assertTrue(KanaPacingPlanner.containsKatakana("コーヒー"))
+        assertTrue(KanaPacingPlanner.containsKatakana("カメラ"))
+        assertFalse(KanaPacingPlanner.containsKatakana("図書館"))
+        assertFalse(KanaPacingPlanner.containsKatakana("べんきょうする"))
     }
 }

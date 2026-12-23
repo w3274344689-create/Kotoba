@@ -20,6 +20,15 @@ import androidx.room.RoomDatabase
 abstract class UserProgressDatabase : RoomDatabase() {
     abstract fun progressDao(): ProgressDao
 
+    /**
+     * Truncates SQLite WAL journal safely so disk usage never drifts upward over months of reviews.
+     */
+    fun checkpointWalTruncate() {
+        runCatching {
+            openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+        }
+    }
+
     companion object {
         private const val DB_NAME = "kotoba_user_progress.db"
 

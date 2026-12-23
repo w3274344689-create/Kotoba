@@ -41,10 +41,15 @@ class AndroidTtsAudioPlayer(
     private val storage = OfflineAudioStorage(
         offlinePacksDir = File(appContext.filesDir, "kotoba_offline_packs"),
         autoCacheDir = File(appContext.cacheDir, "kotoba_audio_cache"),
-        autoCacheMaxBytes = 30L * 1024L * 1024L
+        autoCacheMaxBytes = OfflineAudioStorage.DEFAULT_AUTO_CACHE_MAX_BYTES
     )
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val utteranceSeq = AtomicInteger(0)
+
+    @Volatile
+    private var isForeground: Boolean = false
+    @Volatile
+    private var housekeepingDone: Boolean = false
 
     private var tts: TextToSpeech? = null
     private var mediaPlayer: MediaPlayer? = null
@@ -78,6 +83,7 @@ class AndroidTtsAudioPlayer(
     override fun setPreferOnline(preferOnline: Boolean) {
         if (preferOnlineMode == preferOnline) return
         preferOnlineMode = preferOnline
+        if (!isForeground) return
         if (preferOnline) {
             fallbackToOnlineEngine(reasonLabel = "内置日语语音（离线包优先 · 自动缓存）")
         } else {
@@ -86,7 +92,14 @@ class AndroidTtsAudioPlayer(
     }
 
     override fun onForeground() {
-        refreshStorageStatsAsync()
+        isForeground = true
+        ioScope.launch {
+            if (!housekeepingDone) {
+                housekeepingDone = true
+                storage.runStorageHousekeeping(gcOrphanPackClips = packDownloadJob == null)
+            }
+            refreshStorageStatsSync()
+        }
         if (preferOnlineMode) {
             if (_status.value != TtsStatus.ONLINE_FALLBACK_READY) {
                 fallbackToOnlineEngine(reasonLabel = "内置日语语音（离线包优先 · 自动缓存）")
@@ -99,7 +112,8 @@ class AndroidTtsAudioPlayer(
     }
 
     override fun onBackground() {
-        // Zero background footprint: cancel downloads/watchdogs, release MediaPlayer, unbind TTS binder
+        // Hard foreground gate: impossible for any delayed callback or coroutine to wake audio/TTS/network!
+        isForeground = false
         pendingSpeak = null
         activeLocalUtteranceId = null
         activeLocalFallbackPayload = null
@@ -113,7 +127,10 @@ class AndroidTtsAudioPlayer(
     }
 
     override fun retryInit(context: Context) {
+        val wasFg = isForeground
         onBackground()
+        isForeground = wasFg
+        if (!isForeground) return
         if (preferOnlineMode) {
             fallbackToOnlineEngine(reasonLabel = "内置日语语音（离线包优先 · 自动缓存）")
         } else {
@@ -122,13 +139,14 @@ class AndroidTtsAudioPlayer(
     }
 
     private fun startLocalEngineProbe() {
+        if (!isForeground) return
         shutdownTtsOnly()
         pendingEngineQueue.clear()
         _status.value = TtsStatus.INITIALIZING
         _activeEngineLabel.value = "检测本地日语引擎…"
 
         tts = TextToSpeech(appContext) { initStatus ->
-            if (preferOnlineMode) {
+            if (!isForeground || preferOnlineMode) {
                 shutdownTtsOnly()
                 return@TextToSpeech
             }
@@ -153,6 +171,10 @@ class AndroidTtsAudioPlayer(
     }
 
     private fun probeNextInstalledEngine() {
+        if (!isForeground) {
+            shutdownTtsOnly()
+            return
+        }
         shutdownTtsOnly()
         val next = pendingEngineQueue.removeFirstOrNull()
         if (next == null) {
@@ -161,7 +183,7 @@ class AndroidTtsAudioPlayer(
         }
         val (pkgName, label) = next
         tts = TextToSpeech(appContext, { initStatus ->
-            if (preferOnlineMode) {
+            if (!isForeground || preferOnlineMode) {
                 shutdownTtsOnly()
                 return@TextToSpeech
             }
@@ -262,6 +284,7 @@ class AndroidTtsAudioPlayer(
     }
 
     private fun triggerLocalRuntimeFallback(utteranceId: String?) {
+        if (!isForeground) return
         if (utteranceId != null && utteranceId != activeLocalUtteranceId) return
         val payload = activeLocalFallbackPayload ?: return
         activeLocalUtteranceId = null
@@ -269,6 +292,7 @@ class AndroidTtsAudioPlayer(
         watchdogJob?.cancel()
         watchdogJob = null
         ioScope.launch(Dispatchers.Main) {
+            if (!isForeground) return@launch
             fallbackToOnlineEngine(reasonLabel = "内置日语语音（本地引擎异常 · 自动接管）")
             speakViaOnlineCache(payload.first, payload.second, payload.third)
         }
@@ -289,6 +313,7 @@ class AndroidTtsAudioPlayer(
         slow: Boolean,
         onError: ((String) -> Unit)?
     ) {
+        if (!isForeground) return
         val cleaned = text.trim()
         if (cleaned.isEmpty()) return
 
@@ -393,6 +418,10 @@ class AndroidTtsAudioPlayer(
         texts: List<String>,
         onFinished: ((downloaded: Int, failed: Int) -> Unit)?
     ) {
+        if (!isForeground) {
+            onFinished?.invoke(0, 0)
+            return
+        }
         val uniqueTexts = texts.asSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() }
@@ -538,7 +567,20 @@ class AndroidTtsAudioPlayer(
             if (conn.responseCode != 200) return null
             val contentType = conn.contentType.orEmpty().lowercase(Locale.US)
             if (contentType.contains("text/html") || contentType.contains("application/json")) return null
-            val data = conn.inputStream.use { it.readBytes() }
+            if (conn.contentLength > MAX_SINGLE_AUDIO_BYTES) return null
+            val data = conn.inputStream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > MAX_SINGLE_AUDIO_BYTES) return null
+                    out.write(buf, 0, read)
+                }
+                out.toByteArray()
+            }
             if (data.size <= OfflineAudioStorage.MIN_AUDIO_BYTES) return null
             val prefix = String(data, 0, minOf(16, data.size), Charsets.US_ASCII).trimStart()
             if (prefix.startsWith("<") || prefix.startsWith("{")) return null
@@ -555,6 +597,7 @@ class AndroidTtsAudioPlayer(
         slow: Boolean,
         onError: ((String) -> Unit)?
     ) {
+        if (!isForeground) return
         releaseMediaPlayer()
         runCatching {
             val player = MediaPlayer().apply {
@@ -661,5 +704,9 @@ class AndroidTtsAudioPlayer(
             }
         }
         mediaPlayer = null
+    }
+
+    companion object {
+        private const val MAX_SINGLE_AUDIO_BYTES = 512 * 1024
     }
 }

@@ -10,10 +10,13 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.kotoba.app.data.prefs.DarkModeOption
 import com.kotoba.app.domain.audio.AndroidTtsAudioPlayer
 import com.kotoba.app.domain.audio.AudioPlayer
 import com.kotoba.app.ui.KotobaApp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -25,6 +28,9 @@ class MainActivity : ComponentActivity() {
         window.decorView.post { requestHighRefreshRate() }
 
         val app = application as KotobaApplication
+        lifecycleScope.launch(Dispatchers.IO) {
+            app.runStartupHousekeeping()
+        }
         audioPlayer = AndroidTtsAudioPlayer(this).apply {
             setPreferOnline(app.preferencesStore.settings.value.preferOnlineAudio)
         }

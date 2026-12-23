@@ -1,62 +1,60 @@
 package com.kotoba.app.ui.theme
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.hypot
+import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Distinct per-theme visual & tactile craft tokens so all 5 themes feel like 5 genuinely
- * different aesthetic worlds rather than simple color swaps:
- * - WASHI_BAMBOO : Warm Kyoto rice paper + Serif + deep emerald ink + delicate hairlines
- * - SAKURA_WASHI : Blush-to-ivory gradient + pillowy 28dp elevated frosted-white cards + drifting sakura
- * - AIZOME_INDIGO: Sharp 6dp Edo woodblock print cards + bold 1.4dp indigo outlines + rectangular CTA + Seigaiha
- * - MOMIJI_CLAY  : Dark Maki-e lacquer Hero with Champagne-Gold CTA & ring + toasted parchment + Serif + gold flecks
- * - DYNAMIC      : Vibrant multi-point Monet wallpaper aurora mesh + borderless elevated Pixel glass cards
+ * Material 3 Expressive (Android 16 / Google Pixel) design tokens & signature organic primitives:
+ * - Clean 5-tier tonal surface hierarchy:
+ *   Light: backdrop (`surfaceContainerLow`) -> card (`surfaceContainerLowest`) -> nested (`surfaceContainerLow`)
+ *   Dark:  backdrop (`surface`) -> card (`surfaceContainerLow`) -> nested (`surfaceContainer`)
+ * - Adaptive elevated icon badge surface (prevents dark-mode black-hole collapse inside tonal cards)
+ * - Signature M3 Expressive Scalloped Flower / Cookie shape ([M3CookieShape])
+ * - 3-State Power-Aware Animated Wavy Progress Indicator ([M3WavyProgressIndicator])
+ * - Morphing & Connected Segmented Shapes ([m3SegmentedShape], [m3HorizontalSegmentedShape])
  */
 @Immutable
 data class KotobaAtmosphere(
@@ -68,25 +66,10 @@ data class KotobaAtmosphere(
     val badgeCorner: Dp,
     val ctaCorner: Dp,
     val cardElevation: Dp,
-    val cardBorderWidth: Dp,
-    val cardBorderAlpha: Float,
     val titleFontFamily: FontFamily,
     val titleLetterSpacingSp: Float,
-    val heroStart: Color,
-    val heroEnd: Color,
-    val heroAccent: Color,
-    val heroCtaBg: Color,
-    val heroCtaFg: Color,
-    val bgGradientTop: Color,
-    val bgGradientBottom: Color,
-    val ambientWashTop: Color,
-    val ambientWashAccent: Color,
     val navBarBg: Color,
-    val navBarDividerColor: Color,
-    val navBarDividerWidth: Dp,
-    val watermarkKanji: String,
-    val vibeTagline: String,
-    val sectionOrnament: String
+    val primarySeed: Color
 ) {
     val heroShape: RoundedCornerShape get() = RoundedCornerShape(heroCorner)
     val cardShape: RoundedCornerShape get() = RoundedCornerShape(cardCorner)
@@ -94,606 +77,401 @@ data class KotobaAtmosphere(
     val badgeShape: RoundedCornerShape get() = RoundedCornerShape(badgeCorner)
     val ctaShape: RoundedCornerShape get() = RoundedCornerShape(ctaCorner)
 
-    fun cardSurface(scheme: ColorScheme): Color = when (seed) {
-        KotobaThemeSeed.WASHI_BAMBOO ->
-            if (isDark) scheme.surfaceContainerLow else Color(0xFFFFFDF7)
-        KotobaThemeSeed.SAKURA_WASHI ->
-            if (isDark) Color(0xFF24191D) else Color(0xFFFFFFFF)
-        KotobaThemeSeed.AIZOME_INDIGO ->
-            if (isDark) Color(0xFF161B26) else Color(0xFFFAFBFD)
-        KotobaThemeSeed.MOMIJI_CLAY ->
-            if (isDark) Color(0xFF221813) else Color(0xFFFFFAF2)
-        KotobaThemeSeed.DYNAMIC ->
-            if (isDark) scheme.surfaceContainerHigh.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.90f)
-    }
+    /**
+     * Exact M3 Expressive 4-tier surface hierarchy:
+     * Page backdrop = `surface`, Washi card foreground = `surfaceContainerLowest`.
+     */
+    fun backdropSurface(scheme: ColorScheme): Color = scheme.surface
 
-    fun cardBorder(scheme: ColorScheme): BorderStroke? {
-        if (cardBorderWidth <= 0.dp || cardBorderAlpha <= 0f) return null
-        val tint = when (seed) {
-            KotobaThemeSeed.AIZOME_INDIGO -> scheme.primary.copy(alpha = cardBorderAlpha)
-            KotobaThemeSeed.MOMIJI_CLAY -> Color(0xFFB56A3B).copy(alpha = cardBorderAlpha)
-            KotobaThemeSeed.WASHI_BAMBOO -> scheme.primary.copy(alpha = cardBorderAlpha)
-            KotobaThemeSeed.SAKURA_WASHI -> Color(0xFFD97B98).copy(alpha = cardBorderAlpha)
-            KotobaThemeSeed.DYNAMIC -> scheme.primary.copy(alpha = cardBorderAlpha)
-        }
-        return BorderStroke(cardBorderWidth, tint)
-    }
+    fun cardSurface(scheme: ColorScheme): Color =
+        if (isDark) scheme.surfaceContainerLow else scheme.surfaceContainerLowest
+
+    /**
+     * Nested item surface inside a card (prevents white-on-white collapse in Light Mode).
+     */
+    fun nestedSurface(scheme: ColorScheme): Color =
+        if (isDark) scheme.surfaceContainer else scheme.surfaceContainerLow
+
+    /**
+     * Adaptive icon badge well inside tinted containers (white in Light, `surfaceContainerHigh` in Dark).
+     */
+    fun elevatedIconSurface(scheme: ColorScheme): Color =
+        if (isDark) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest
+
+    fun cardBorder(scheme: ColorScheme): BorderStroke? = null
+
+    /**
+     * Semantic right/wrong colors harmonized ~8–10% toward the active theme's [primarySeed]
+     * (Material Color Harmonization) so check/error states feel native inside Sakura, Indigo, Clay, etc.
+     */
+    val feedbackCorrectBg: Color
+        get() = lerp(if (isDark) Color(0xFF15382E) else Color(0xFFD8F3E5), primarySeed, 0.08f)
+
+    val feedbackCorrectAccent: Color
+        get() = lerp(if (isDark) Color(0xFF7FD9B8) else Color(0xFF1B6B4F), primarySeed, 0.10f)
+
+    val feedbackCorrectOnBg: Color
+        get() = lerp(if (isDark) Color(0xFFD4F7E8) else Color(0xFF0A3828), primarySeed, 0.06f)
+
+    val feedbackWrongBg: Color
+        get() = lerp(if (isDark) Color(0xFF471E20) else Color(0xFFFCE3E1), primarySeed, 0.08f)
+
+    val feedbackWrongAccent: Color
+        get() = lerp(if (isDark) Color(0xFFF29692) else Color(0xFFB83B38), primarySeed, 0.10f)
+
+    val feedbackWrongOnBg: Color
+        get() = lerp(if (isDark) Color(0xFFFFDEDC) else Color(0xFF661A18), primarySeed, 0.06f)
 }
 
 val LocalKotobaAtmosphere = compositionLocalOf {
-    buildAtmosphere(KotobaThemeSeed.WASHI_BAMBOO, false, WashiBambooLightScheme)
+    buildAtmosphere(KotobaThemeSeed.DYNAMIC, false, SageMaterialYouLightScheme)
 }
 
 fun buildAtmosphere(
     seed: KotobaThemeSeed,
     isDark: Boolean,
     scheme: ColorScheme
-): KotobaAtmosphere = when (seed) {
-    KotobaThemeSeed.WASHI_BAMBOO -> KotobaAtmosphere(
-        seed = seed,
-        isDark = isDark,
-        heroCorner = 22.dp,
-        cardCorner = 18.dp,
-        tileCorner = 12.dp,
-        badgeCorner = 12.dp,
-        ctaCorner = 26.dp,
-        cardElevation = 0.dp,
-        cardBorderWidth = 0.9.dp,
-        cardBorderAlpha = if (isDark) 0.28f else 0.18f,
-        titleFontFamily = FontFamily.Serif,
-        titleLetterSpacingSp = 0.3f,
-        heroStart = if (isDark) Color(0xFF123A2F) else Color(0xFF143E33),
-        heroEnd = if (isDark) Color(0xFF215546) else Color(0xFF275F4F),
-        heroAccent = Color.White,
-        heroCtaBg = Color(0xFFFFFDF7),
-        heroCtaFg = Color(0xFF143E33),
-        bgGradientTop = if (isDark) Color(0xFF111512) else Color(0xFFF3EFE2),
-        bgGradientBottom = if (isDark) Color(0xFF141815) else Color(0xFFECE6D6),
-        ambientWashTop = scheme.primary.copy(alpha = if (isDark) 0.18f else 0.11f),
-        ambientWashAccent = scheme.tertiary.copy(alpha = if (isDark) 0.08f else 0.06f),
-        navBarBg = if (isDark) Color(0xFF171B17) else Color(0xFFECE6D6),
-        navBarDividerColor = scheme.primary.copy(alpha = if (isDark) 0.22f else 0.14f),
-        navBarDividerWidth = 0.8.dp,
-        watermarkKanji = "竹",
-        vibeTagline = "京都书院 · 墨竹宣纸",
-        sectionOrnament = "┃"
-    )
+): KotobaAtmosphere = KotobaAtmosphere(
+    seed = seed,
+    isDark = isDark,
+    heroCorner = 28.dp,
+    cardCorner = 24.dp,
+    tileCorner = 16.dp,
+    badgeCorner = 14.dp,
+    ctaCorner = 50.dp,
+    cardElevation = 0.dp,
+    titleFontFamily = FontFamily.SansSerif,
+    titleLetterSpacingSp = 0f,
+    navBarBg = scheme.surface,
+    primarySeed = scheme.primary
+)
 
-    KotobaThemeSeed.SAKURA_WASHI -> KotobaAtmosphere(
-        seed = seed,
-        isDark = isDark,
-        heroCorner = 32.dp,
-        cardCorner = 28.dp,
-        tileCorner = 22.dp,
-        badgeCorner = 50.dp,
-        ctaCorner = 50.dp,
-        cardElevation = 0.dp,
-        cardBorderWidth = 0.85.dp,
-        cardBorderAlpha = if (isDark) 0.24f else 0.22f,
-        titleFontFamily = FontFamily.SansSerif,
-        titleLetterSpacingSp = 0.4f,
-        heroStart = if (isDark) Color(0xFF832A48) else Color(0xFFBC4768),
-        heroEnd = if (isDark) Color(0xFFB85474) else Color(0xFFE98FA9),
-        heroAccent = Color(0xFFFFF4F7),
-        heroCtaBg = Color(0xFFFFF7FA),
-        heroCtaFg = Color(0xFFA63657),
-        bgGradientTop = if (isDark) Color(0xFF1C1216) else Color(0xFFFCE2EB),
-        bgGradientBottom = if (isDark) Color(0xFF150F12) else Color(0xFFFFF6F9),
-        ambientWashTop = Color(0xFFE86A92).copy(alpha = if (isDark) 0.22f else 0.18f),
-        ambientWashAccent = Color(0xFFF6B48F).copy(alpha = if (isDark) 0.14f else 0.14f),
-        navBarBg = if (isDark) Color(0xFF21161A) else Color(0xFFFCEBF1),
-        navBarDividerColor = Color.Transparent,
-        navBarDividerWidth = 0.dp,
-        watermarkKanji = "桜",
-        vibeTagline = "春日落樱 · 粉雾琉璃",
-        sectionOrnament = "✿"
-    )
+/**
+ * Google Material 3 Expressive Signature "Cookie / Scalloped Flower" Shape:
+ * Smooth multi-lobed organic silhouette used in Android 16 Pixel Weather, Clock & Digital Wellbeing.
+ */
+class M3CookieShape(
+    private val lobes: Int = 10,
+    private val amplitudeFraction: Float = 0.075f
+) : Shape {
+    private var cachedSize: Size = Size.Unspecified
+    private var cachedOutline: Outline? = null
 
-    KotobaThemeSeed.AIZOME_INDIGO -> KotobaAtmosphere(
-        seed = seed,
-        isDark = isDark,
-        heroCorner = 6.dp,
-        cardCorner = 6.dp,
-        tileCorner = 4.dp,
-        badgeCorner = 4.dp,
-        ctaCorner = 6.dp,
-        cardElevation = 0.dp,
-        cardBorderWidth = 1.4.dp,
-        cardBorderAlpha = if (isDark) 0.42f else 0.34f,
-        titleFontFamily = FontFamily.SansSerif,
-        titleLetterSpacingSp = -0.15f,
-        heroStart = if (isDark) Color(0xFF10224C) else Color(0xFF132856),
-        heroEnd = if (isDark) Color(0xFF1F3C7A) else Color(0xFF24438A),
-        heroAccent = Color(0xFFE8F0FF),
-        heroCtaBg = Color(0xFFFAFBFD),
-        heroCtaFg = Color(0xFF132856),
-        bgGradientTop = if (isDark) Color(0xFF0E121B) else Color(0xFFE6ECF6),
-        bgGradientBottom = if (isDark) Color(0xFF111622) else Color(0xFFEFF3FA),
-        ambientWashTop = scheme.primary.copy(alpha = if (isDark) 0.22f else 0.14f),
-        ambientWashAccent = scheme.secondary.copy(alpha = if (isDark) 0.10f else 0.08f),
-        navBarBg = if (isDark) Color(0xFF131823) else Color(0xFFFAFBFD),
-        navBarDividerColor = scheme.primary.copy(alpha = if (isDark) 0.40f else 0.34f),
-        navBarDividerWidth = 1.4.dp,
-        watermarkKanji = "藍",
-        vibeTagline = "江户染坊 · 青海波印",
-        sectionOrnament = "▪"
-    )
-
-    KotobaThemeSeed.MOMIJI_CLAY -> KotobaAtmosphere(
-        seed = seed,
-        isDark = isDark,
-        heroCorner = 14.dp,
-        cardCorner = 14.dp,
-        tileCorner = 10.dp,
-        badgeCorner = 8.dp,
-        ctaCorner = 12.dp,
-        cardElevation = 0.dp,
-        cardBorderWidth = 1.15.dp,
-        cardBorderAlpha = if (isDark) 0.38f else 0.30f,
-        titleFontFamily = FontFamily.Serif,
-        titleLetterSpacingSp = 0.2f,
-        // Dramatic Japanese Maki-e Lacquer (黑金漆器红叶) with Champagne Gold CTA & ring!
-        heroStart = Color(0xFF341309),
-        heroEnd = Color(0xFF832D12),
-        heroAccent = Color(0xFFF4CA74),
-        heroCtaBg = Color(0xFFF4CA74),
-        heroCtaFg = Color(0xFF341309),
-        bgGradientTop = if (isDark) Color(0xFF1B120E) else Color(0xFFF6E4D2),
-        bgGradientBottom = if (isDark) Color(0xFF140D0A) else Color(0xFFFBEEE2),
-        ambientWashTop = Color(0xFFD66A2B).copy(alpha = if (isDark) 0.22f else 0.18f),
-        ambientWashAccent = Color(0xFFE6AD46).copy(alpha = if (isDark) 0.15f else 0.14f),
-        navBarBg = if (isDark) Color(0xFF1E140F) else Color(0xFFF2DFCC),
-        navBarDividerColor = Color(0xFFB56A3B).copy(alpha = if (isDark) 0.36f else 0.28f),
-        navBarDividerWidth = 1.dp,
-        watermarkKanji = "楓",
-        vibeTagline = "岚山漆金 · 暮秋红叶",
-        sectionOrnament = "◆"
-    )
-
-    KotobaThemeSeed.DYNAMIC -> KotobaAtmosphere(
-        seed = seed,
-        isDark = isDark,
-        heroCorner = 28.dp,
-        cardCorner = 24.dp,
-        tileCorner = 16.dp,
-        badgeCorner = 16.dp,
-        ctaCorner = 50.dp,
-        cardElevation = 0.dp,
-        cardBorderWidth = 0.8.dp,
-        cardBorderAlpha = if (isDark) 0.24f else 0.16f,
-        titleFontFamily = FontFamily.SansSerif,
-        titleLetterSpacingSp = 0f,
-        heroStart = scheme.primary,
-        heroEnd = scheme.tertiary,
-        heroAccent = Color.White,
-        heroCtaBg = Color.White,
-        heroCtaFg = scheme.primary,
-        bgGradientTop = scheme.background,
-        bgGradientBottom = scheme.surfaceContainerLow,
-        ambientWashTop = scheme.primary.copy(alpha = if (isDark) 0.30f else 0.24f),
-        ambientWashAccent = scheme.tertiary.copy(alpha = if (isDark) 0.26f else 0.22f),
-        navBarBg = scheme.surfaceContainerHigh.copy(alpha = 0.94f),
-        navBarDividerColor = Color.Transparent,
-        navBarDividerWidth = 0.dp,
-        watermarkKanji = "彩",
-        vibeTagline = "流体极光 · 莫奈动态",
-        sectionOrnament = "✦"
-    )
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        if (size == cachedSize) {
+            cachedOutline?.let { return it }
+        }
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val baseR = min(cx, cy) * (1f - amplitudeFraction)
+        val amp = min(cx, cy) * amplitudeFraction
+        val steps = lobes * 12
+        val path = Path()
+        for (i in 0..steps) {
+            val theta = (2.0 * PI * i) / steps
+            val r = baseR + amp * cos(lobes * theta).toFloat()
+            val x = cx + r * cos(theta).toFloat()
+            val y = cy + r * sin(theta).toFloat()
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+        return Outline.Generic(path).also {
+            cachedSize = size
+            cachedOutline = it
+        }
+    }
 }
 
 /**
- * Full-screen GPU-cached atmospheric backdrop drawn once behind the app shell (0 per-frame allocation).
- * Each theme has a distinctly visible background gradient and signature motif.
+ * 3-State Power-Aware Material 3 Expressive Wavy Progress Indicator (Android 16 style):
+ * - 0%: Calm flat track + end stop dot (zero animation frames).
+ * - 1%–99% (when [isActive] is true): Smooth 1dp-sampled animated sine wave + smoothstep ends + stop gap + end dot.
+ * - 100%: Serene static gentle wave (stops infinite loop to eliminate distraction & 120Hz background battery burn).
+ */
+@Composable
+fun M3WavyProgressIndicator(
+    progress: Float,
+    isActive: Boolean = true,
+    color: Color = MaterialTheme.colorScheme.primary,
+    trackColor: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
+    strokeWidth: Dp = 4.2.dp,
+    waveAmplitude: Dp = 2.6.dp,
+    wavelength: Dp = 24.dp,
+    alwaysWaveTrack: Boolean = true,
+    modifier: Modifier = Modifier
+        .fillMaxWidth()
+        .height(14.dp)
+) {
+    val clamped = progress.coerceIn(0f, 1f)
+    val animatedProgress by animateFloatAsState(
+        targetValue = clamped,
+        animationSpec = KotobaMotion.expressiveSpatialSpring(),
+        label = "m3WavyProgressValue"
+    )
+    val isInProgress = clamped > 0.01f && clamped < 0.995f
+    val shouldAnimatePhase = isActive && isInProgress
+
+    val phaseState = if (shouldAnimatePhase) {
+        val infiniteTransition = rememberInfiniteTransition(label = "m3WavyProgress")
+        infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2f * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2400, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "m3WavePhase"
+        )
+    } else {
+        null
+    }
+
+    // Completed wave scale: 0% -> gentle track wave stays visible, 1%..99% -> full wave, 100% -> calm static wave (0.85x)
+    val targetAmpScale = when {
+        clamped <= 0.01f -> 0.55f
+        clamped >= 0.995f -> 0.85f
+        else -> 1f
+    }
+    val ampScaleState = animateFloatAsState(
+        targetValue = targetAmpScale,
+        animationSpec = KotobaMotion.spatialSpring(),
+        label = "m3WavyAmpScale"
+    )
+
+    val wavePath = remember { Path() }
+    val trackWavePath = remember { Path() }
+    // Cache static uncompleted wave track geometry so we NEVER rerun sin() on it while idle/scrolling
+    val trackCache = remember { FloatArray(4) { -1f } } // [width, height, trackStart, strokePx]
+
+    Canvas(modifier = modifier) {
+        val strokePx = strokeWidth.toPx()
+        val cy = size.height / 2f
+        val pad = strokePx / 2f
+        val usableW = (size.width - pad * 2f).coerceAtLeast(1f)
+        val drawnProgress = animatedProgress.coerceIn(0f, 1f)
+        val activeEnd = pad + usableW * drawnProgress
+        val gap = 6.dp.toPx()
+        val wavelengthPx = wavelength.toPx().coerceAtLeast(12f)
+        val taperZone = 10.dp.toPx()
+        val stepPx = 3.dp.toPx().coerceAtLeast(2f)
+        // Read animation states ONLY in the draw phase -> ZERO recompositions per frame!
+        val wavePhase = phaseState?.value ?: 0f
+        val ampScale = ampScaleState.value
+
+        // 1. Uncompleted track: retains expressive wavy rhythm even at 0% (cached until geometry changes)
+        if (drawnProgress < 0.99f) {
+            val trackStart = if (drawnProgress > 0.01f) {
+                (activeEnd + gap).coerceAtMost(size.width - pad)
+            } else {
+                pad + strokePx * 1.6f
+            }
+            if (trackStart < size.width - pad) {
+                if (alwaysWaveTrack) {
+                    val needsRebuild =
+                        trackCache[0] != size.width ||
+                            trackCache[1] != size.height ||
+                            kotlin.math.abs(trackCache[2] - trackStart) > 0.5f ||
+                            trackCache[3] != strokePx
+                    if (needsRebuild) {
+                        val trackAmpPx = waveAmplitude.toPx() * 0.52f
+                        trackWavePath.rewind()
+                        var x = trackStart
+                        var first = true
+                        while (x <= size.width - pad) {
+                            val edgeLinear = min(
+                                ((x - trackStart) / taperZone).coerceIn(0f, 1f),
+                                ((size.width - pad - x) / taperZone).coerceIn(0f, 1f)
+                            )
+                            val smoothTaper = edgeLinear * edgeLinear * (3f - 2f * edgeLinear)
+                            val y = cy + sin(((x - pad) / wavelengthPx) * 2.0 * PI).toFloat() *
+                                trackAmpPx * smoothTaper
+                            if (first) {
+                                trackWavePath.moveTo(x, y)
+                                first = false
+                            } else {
+                                trackWavePath.lineTo(x, y)
+                            }
+                            x += stepPx
+                        }
+                        trackWavePath.lineTo(size.width - pad, cy)
+                        trackCache[0] = size.width
+                        trackCache[1] = size.height
+                        trackCache[2] = trackStart
+                        trackCache[3] = strokePx
+                    }
+                    drawPath(
+                        path = trackWavePath,
+                        color = trackColor,
+                        style = Stroke(width = strokePx * 0.85f, cap = StrokeCap.Round)
+                    )
+                } else {
+                    drawLine(
+                        color = trackColor,
+                        start = Offset(trackStart, cy),
+                        end = Offset(size.width - pad, cy),
+                        strokeWidth = strokePx,
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+            // Start-origin poise dot at 0% so progress feels ready to bloom!
+            if (drawnProgress <= 0.01f) {
+                drawCircle(
+                    color = color,
+                    radius = strokePx * 0.62f,
+                    center = Offset(pad + strokePx * 0.15f, cy)
+                )
+            }
+            // End stop dot
+            drawCircle(
+                color = color.copy(alpha = 0.45f),
+                radius = strokePx * 0.42f,
+                center = Offset(size.width - pad, cy)
+            )
+        }
+
+        // 2. Zero-allocation 3dp-sampled Expressive Sine Wave along completed segment
+        if (drawnProgress > 0.01f) {
+            val amplitudePx = waveAmplitude.toPx() * ampScale
+            wavePath.rewind()
+            var x = pad
+            var first = true
+            while (x <= activeEnd) {
+                val edgeLinear = min(
+                    ((x - pad) / taperZone).coerceIn(0f, 1f),
+                    ((activeEnd - x) / taperZone).coerceIn(0f, 1f)
+                )
+                val smoothTaper = edgeLinear * edgeLinear * (3f - 2f * edgeLinear)
+                val y = cy + sin(((x - pad) / wavelengthPx) * 2.0 * PI - wavePhase).toFloat() *
+                    amplitudePx * smoothTaper
+                if (first) {
+                    wavePath.moveTo(x, y)
+                    first = false
+                } else {
+                    wavePath.lineTo(x, y)
+                }
+                x += stepPx
+            }
+            wavePath.lineTo(activeEnd, cy)
+            drawPath(
+                path = wavePath,
+                color = color,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+            )
+        }
+    }
+}
+
+/**
+ * M3 Expressive corner morphing shape: gently squares off corners on press like Pixel Android 16 buttons.
+ */
+@Composable
+fun rememberM3MorphingShape(
+    interactionSource: InteractionSource,
+    baseCorner: Dp = 24.dp,
+    pressedCorner: Dp = 14.dp
+): RoundedCornerShape {
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val corner by animateDpAsState(
+        targetValue = if (isPressed) pressedCorner else baseCorner,
+        animationSpec = KotobaMotion.expressiveSpatialSpring(),
+        label = "m3MorphCorner"
+    )
+    return RoundedCornerShape(corner)
+}
+
+/**
+ * M3 Expressive morphing horizontal connected pill shape: inner/outer corners softly morph on press.
+ */
+@Composable
+fun rememberM3HorizontalMorphingShape(
+    index: Int,
+    count: Int,
+    interactionSource: InteractionSource,
+    outerCorner: Dp = 22.dp,
+    innerCorner: Dp = 6.dp,
+    pressedOuterCorner: Dp = 14.dp,
+    pressedInnerCorner: Dp = 12.dp
+): RoundedCornerShape {
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val outer by animateDpAsState(
+        targetValue = if (isPressed) pressedOuterCorner else outerCorner,
+        animationSpec = KotobaMotion.expressiveSpatialSpring(),
+        label = "m3HorizOuter"
+    )
+    val inner by animateDpAsState(
+        targetValue = if (isPressed) pressedInnerCorner else innerCorner,
+        animationSpec = KotobaMotion.expressiveSpatialSpring(),
+        label = "m3HorizInner"
+    )
+    return m3HorizontalSegmentedShape(index = index, count = count, outerCorner = outer, innerCorner = inner)
+}
+
+/**
+ * Vertical Material 3 Expressive Segmented Connected Card Shape (outer 22dp, inner seam 4dp).
+ */
+fun m3SegmentedShape(
+    index: Int,
+    count: Int,
+    outerCorner: Dp = 22.dp,
+    innerCorner: Dp = 4.dp
+): RoundedCornerShape = when {
+    count <= 1 -> RoundedCornerShape(outerCorner)
+    index == 0 -> RoundedCornerShape(
+        topStart = outerCorner,
+        topEnd = outerCorner,
+        bottomStart = innerCorner,
+        bottomEnd = innerCorner
+    )
+    index == count - 1 -> RoundedCornerShape(
+        topStart = innerCorner,
+        topEnd = innerCorner,
+        bottomStart = outerCorner,
+        bottomEnd = outerCorner
+    )
+    else -> RoundedCornerShape(innerCorner)
+}
+
+/**
+ * Horizontal Material 3 Expressive Connected Pill Strip Shape (outer 22dp, inner seam 6dp).
+ */
+fun m3HorizontalSegmentedShape(
+    index: Int,
+    count: Int,
+    outerCorner: Dp = 22.dp,
+    innerCorner: Dp = 6.dp
+): RoundedCornerShape = when {
+    count <= 1 -> RoundedCornerShape(outerCorner)
+    index == 0 -> RoundedCornerShape(
+        topStart = outerCorner,
+        bottomStart = outerCorner,
+        topEnd = innerCorner,
+        bottomEnd = innerCorner
+    )
+    index == count - 1 -> RoundedCornerShape(
+        topStart = innerCorner,
+        bottomStart = innerCorner,
+        topEnd = outerCorner,
+        bottomEnd = outerCorner
+    )
+    else -> RoundedCornerShape(innerCorner)
+}
+
+/**
+ * Pure Material 3 Expressive tonal surface backdrop (elevates white cards cleanly in Light Mode).
  */
 @Composable
 fun KotobaAtmosphericBackdrop(
     modifier: Modifier = Modifier
 ) {
     val atmosphere = LocalKotobaAtmosphere.current
-    val primary = MaterialTheme.colorScheme.primary
-    val tertiary = MaterialTheme.colorScheme.tertiary
-
     Box(
         modifier = modifier
             .fillMaxSize()
-            .graphicsLayer()
-            .drawWithCache {
-                val w = size.width
-                val h = size.height
-                val baseGrad = Brush.verticalGradient(
-                    colors = listOf(atmosphere.bgGradientTop, atmosphere.bgGradientBottom)
-                )
-                val topWash = Brush.radialGradient(
-                    colors = listOf(atmosphere.ambientWashTop, Color.Transparent),
-                    center = Offset(w * 0.88f, h * 0.04f),
-                    radius = w * 1.15f
-                )
-                val secondWash = Brush.radialGradient(
-                    colors = listOf(atmosphere.ambientWashAccent, Color.Transparent),
-                    center = Offset(w * 0.08f, h * 0.30f),
-                    radius = w * 1.05f
-                )
-                val thirdWash = if (atmosphere.seed == KotobaThemeSeed.DYNAMIC) {
-                    Brush.radialGradient(
-                        colors = listOf(atmosphere.ambientWashTop.copy(alpha = atmosphere.ambientWashTop.alpha * 0.7f), Color.Transparent),
-                        center = Offset(w * 0.92f, h * 0.72f),
-                        radius = w * 0.95f
-                    )
-                } else null
-
-                val motifColor = primary.copy(alpha = if (atmosphere.isDark) 0.13f else 0.11f)
-                val motifAccent = tertiary.copy(alpha = if (atmosphere.isDark) 0.11f else 0.09f)
-
-                onDrawBehind {
-                    drawRect(baseGrad)
-                    drawRect(topWash)
-                    drawRect(secondWash)
-                    if (thirdWash != null) drawRect(thirdWash)
-
-                    when (atmosphere.seed) {
-                        KotobaThemeSeed.WASHI_BAMBOO -> {
-                            val x1 = w * 0.91f
-                            val x2 = w * 0.96f
-                            drawBambooStalk(x1, 0f, h * 0.42f, 5.dp.toPx(), motifColor)
-                            drawBambooStalk(x2, h * 0.04f, h * 0.30f, 3.2.dp.toPx(), motifColor.copy(alpha = motifColor.alpha * 0.7f))
-                            drawBambooLeaf(Offset(x1, h * 0.10f), -138f, 38.dp.toPx(), motifColor)
-                            drawBambooLeaf(Offset(x1, h * 0.18f), -155f, 30.dp.toPx(), motifColor)
-                            drawBambooLeaf(Offset(x2, h * 0.14f), -122f, 26.dp.toPx(), motifAccent)
-                            // Subtle horizontal rice-paper fiber wisps
-                            val fiber = primary.copy(alpha = if (atmosphere.isDark) 0.04f else 0.035f)
-                            for (i in 1..6) {
-                                val fy = h * (i * 0.15f)
-                                drawLine(fiber, Offset(w * 0.05f, fy), Offset(w * 0.38f, fy + 4.dp.toPx()), strokeWidth = 1.dp.toPx())
-                            }
-                        }
-
-                        KotobaThemeSeed.SAKURA_WASHI -> {
-                            drawSakuraBlossom(Offset(w * 0.88f, h * 0.06f), 26.dp.toPx(), 18f, motifColor)
-                            drawSakuraPetal(Offset(w * 0.68f, h * 0.12f), 10.dp.toPx(), -38f, motifColor)
-                            drawSakuraPetal(Offset(w * 0.93f, h * 0.24f), 11.dp.toPx(), 55f, motifAccent)
-                            drawSakuraPetal(Offset(w * 0.12f, h * 0.10f), 9.dp.toPx(), -18f, motifColor)
-                            drawSakuraPetal(Offset(w * 0.06f, h * 0.48f), 10.dp.toPx(), 32f, motifColor)
-                            drawSakuraPetal(Offset(w * 0.92f, h * 0.62f), 9.dp.toPx(), -24f, motifAccent)
-                        }
-
-                        KotobaThemeSeed.AIZOME_INDIGO -> {
-                            drawSeigaihaPattern(
-                                startY = 0f,
-                                maxY = h * 0.24f,
-                                radius = 22.dp.toPx(),
-                                color = motifColor
-                            )
-                        }
-
-                        KotobaThemeSeed.MOMIJI_CLAY -> {
-                            val rayStroke = 32.dp.toPx()
-                            drawLine(
-                                color = motifAccent,
-                                start = Offset(w * 0.52f, -20f),
-                                end = Offset(w * 1.08f, h * 0.26f),
-                                strokeWidth = rayStroke
-                            )
-                            drawLine(
-                                color = motifColor,
-                                start = Offset(w * 0.74f, -20f),
-                                end = Offset(w * 1.14f, h * 0.18f),
-                                strokeWidth = rayStroke * 0.65f
-                            )
-                            drawMapleStar(Offset(w * 0.86f, h * 0.10f), 22.dp.toPx(), 18f, motifColor)
-                            drawMapleStar(Offset(w * 0.08f, h * 0.36f), 16.dp.toPx(), -22f, motifAccent)
-                            val goldDust = Color(0xFFD99B29).copy(alpha = if (atmosphere.isDark) 0.22f else 0.18f)
-                            drawCircle(goldDust, 2.5.dp.toPx(), Offset(w * 0.76f, h * 0.05f))
-                            drawCircle(goldDust, 2.dp.toPx(), Offset(w * 0.92f, h * 0.20f))
-                            drawCircle(goldDust, 2.2.dp.toPx(), Offset(w * 0.14f, h * 0.28f))
-                        }
-
-                        KotobaThemeSeed.DYNAMIC -> {
-                            drawCircle(
-                                color = motifColor,
-                                radius = w * 0.40f,
-                                center = Offset(w * 0.94f, h * 0.06f),
-                                style = Stroke(width = 1.6.dp.toPx())
-                            )
-                            drawFourPointStar(Offset(w * 0.86f, h * 0.09f), 14.dp.toPx(), motifColor)
-                            drawFourPointStar(Offset(w * 0.10f, h * 0.24f), 10.dp.toPx(), motifAccent)
-                        }
-                    }
-                }
-            }
+            .background(atmosphere.backdropSurface(MaterialTheme.colorScheme))
     )
 }
 
-/**
- * Bespoke high-contrast vector artwork rendered inside Hero Cards (Today Hero & Insights Streak Hero).
- */
-@Composable
-fun ThemeHeroArtwork(
-    inkColor: Color,
-    modifier: Modifier = Modifier
-) {
-    val seed = LocalKotobaAtmosphere.current.seed
-    Box(
-        modifier = modifier
-            .graphicsLayer()
-            .drawWithCache {
-            val w = size.width
-            val h = size.height
-            val boldInk = inkColor.copy(alpha = 0.18f)
-            val softInk = inkColor.copy(alpha = 0.10f)
-
-            onDrawBehind {
-                when (seed) {
-                    KotobaThemeSeed.WASHI_BAMBOO -> {
-                        drawCircle(softInk, radius = h * 0.74f, center = Offset(w * 0.90f, h * 0.18f), style = Stroke(1.6.dp.toPx()))
-                        drawCircle(softInk, radius = h * 0.50f, center = Offset(w * 0.90f, h * 0.18f), style = Stroke(1.3.dp.toPx()))
-                        val bx = w * 0.83f
-                        drawBambooStalk(bx, -8f, h + 8f, 4.5.dp.toPx(), boldInk)
-                        drawBambooStalk(w * 0.92f, h * 0.10f, h + 8f, 3.dp.toPx(), softInk)
-                        drawBambooLeaf(Offset(bx, h * 0.25f), -145f, 38.dp.toPx(), boldInk)
-                        drawBambooLeaf(Offset(bx, h * 0.34f), -120f, 30.dp.toPx(), boldInk)
-                        drawBambooLeaf(Offset(bx, h * 0.56f), -32f, 32.dp.toPx(), softInk)
-                    }
-
-                    KotobaThemeSeed.SAKURA_WASHI -> {
-                        drawCircle(softInk, radius = h * 0.60f, center = Offset(w * 0.88f, h * 0.20f))
-                        drawCircle(softInk, radius = h * 0.34f, center = Offset(w * 0.14f, h * 0.88f))
-                        drawSakuraBlossom(Offset(w * 0.85f, h * 0.26f), 30.dp.toPx(), 12f, boldInk)
-                        drawSakuraBlossom(Offset(w * 0.70f, h * 0.64f), 19.dp.toPx(), -24f, softInk)
-                        drawSakuraPetal(Offset(w * 0.60f, h * 0.18f), 10.dp.toPx(), 35f, boldInk)
-                        drawSakuraPetal(Offset(w * 0.93f, h * 0.72f), 9.dp.toPx(), -42f, boldInk)
-                        drawSakuraPetal(Offset(w * 0.48f, h * 0.42f), 7.dp.toPx(), 15f, softInk)
-                    }
-
-                    KotobaThemeSeed.AIZOME_INDIGO -> {
-                        // Full-width crisp Edo Seigaiha textile print across the card
-                        drawSeigaihaPattern(
-                            startY = 0f,
-                            maxY = h,
-                            radius = 20.dp.toPx(),
-                            color = boldInk,
-                            startXFraction = 0.32f
-                        )
-                    }
-
-                    KotobaThemeSeed.MOMIJI_CLAY -> {
-                        val goldInk = Color(0xFFF4CA74)
-                        drawLine(
-                            color = goldInk.copy(alpha = 0.09f),
-                            start = Offset(w * 0.50f, -10f),
-                            end = Offset(w * 0.95f, h + 10f),
-                            strokeWidth = 40.dp.toPx()
-                        )
-                        drawLine(
-                            color = goldInk.copy(alpha = 0.06f),
-                            start = Offset(w * 0.74f, -10f),
-                            end = Offset(w * 1.12f, h * 0.85f),
-                            strokeWidth = 24.dp.toPx()
-                        )
-                        drawMapleStar(Offset(w * 0.84f, h * 0.28f), 32.dp.toPx(), 16f, goldInk.copy(alpha = 0.22f))
-                        drawMapleStar(Offset(w * 0.66f, h * 0.68f), 18.dp.toPx(), -28f, goldInk.copy(alpha = 0.14f))
-                        // Sparkling Maki-e gold-leaf flecks
-                        val dust = goldInk.copy(alpha = 0.42f)
-                        drawCircle(dust, 2.5.dp.toPx(), Offset(w * 0.72f, h * 0.18f))
-                        drawCircle(dust, 1.8.dp.toPx(), Offset(w * 0.92f, h * 0.52f))
-                        drawCircle(dust, 2.2.dp.toPx(), Offset(w * 0.58f, h * 0.44f))
-                        drawCircle(dust, 1.6.dp.toPx(), Offset(w * 0.79f, h * 0.76f))
-                        drawCircle(dust, 1.4.dp.toPx(), Offset(w * 0.44f, h * 0.22f))
-                    }
-
-                    KotobaThemeSeed.DYNAMIC -> {
-                        drawCircle(boldInk, radius = h * 0.72f, center = Offset(w * 0.94f, h * 0.10f))
-                        drawCircle(softInk, radius = h * 0.52f, center = Offset(w * 0.66f, h * 0.94f))
-                        drawCircle(boldInk, radius = h * 0.46f, center = Offset(w * 0.90f, h * 0.20f), style = Stroke(1.8.dp.toPx()))
-                        drawFourPointStar(Offset(w * 0.78f, h * 0.24f), 16.dp.toPx(), boldInk)
-                        drawFourPointStar(Offset(w * 0.64f, h * 0.58f), 10.dp.toPx(), softInk)
-                    }
-                }
-            }
-        }
-    )
-}
-
-private fun DrawScope.drawBambooStalk(
-    x: Float,
-    topY: Float,
-    bottomY: Float,
-    widthPx: Float,
-    color: Color
-) {
-    val segCount = 4
-    val step = (bottomY - topY) / segCount
-    val gap = 3.dp.toPx()
-    for (i in 0 until segCount) {
-        val y0 = topY + i * step + gap
-        val y1 = topY + (i + 1) * step - gap
-        if (y1 > y0) {
-            drawLine(color, Offset(x, y0), Offset(x, y1), strokeWidth = widthPx, cap = StrokeCap.Round)
-            drawLine(
-                color = color.copy(alpha = (color.alpha * 1.45f).coerceAtMost(1f)),
-                start = Offset(x - widthPx * 0.95f, y1 + gap * 0.5f),
-                end = Offset(x + widthPx * 0.95f, y1 + gap * 0.5f),
-                strokeWidth = 1.6.dp.toPx(),
-                cap = StrokeCap.Round
-            )
-        }
-    }
-}
-
-private fun DrawScope.drawBambooLeaf(
-    anchor: Offset,
-    angleDeg: Float,
-    lengthPx: Float,
-    color: Color
-) {
-    rotate(degrees = angleDeg, pivot = anchor) {
-        val p = Path().apply {
-            moveTo(anchor.x, anchor.y)
-            quadraticTo(
-                anchor.x + lengthPx * 0.48f,
-                anchor.y - lengthPx * 0.16f,
-                anchor.x + lengthPx,
-                anchor.y
-            )
-            quadraticTo(
-                anchor.x + lengthPx * 0.48f,
-                anchor.y + lengthPx * 0.16f,
-                anchor.x,
-                anchor.y
-            )
-            close()
-        }
-        drawPath(p, color)
-    }
-}
-
-private fun DrawScope.drawSakuraPetal(
-    center: Offset,
-    sizePx: Float,
-    angleDeg: Float,
-    color: Color
-) {
-    rotate(degrees = angleDeg, pivot = center) {
-        val p = Path().apply {
-            moveTo(center.x, center.y + sizePx * 0.7f)
-            cubicTo(
-                center.x - sizePx * 0.75f, center.y + sizePx * 0.15f,
-                center.x - sizePx * 0.60f, center.y - sizePx * 0.85f,
-                center.x - sizePx * 0.14f, center.y - sizePx * 0.85f
-            )
-            lineTo(center.x, center.y - sizePx * 0.56f)
-            lineTo(center.x + sizePx * 0.14f, center.y - sizePx * 0.85f)
-            cubicTo(
-                center.x + sizePx * 0.60f, center.y - sizePx * 0.85f,
-                center.x + sizePx * 0.75f, center.y + sizePx * 0.15f,
-                center.x, center.y + sizePx * 0.7f
-            )
-            close()
-        }
-        drawPath(p, color)
-    }
-}
-
-private fun DrawScope.drawSakuraBlossom(
-    center: Offset,
-    radiusPx: Float,
-    rotationDeg: Float,
-    color: Color
-) {
-    for (i in 0 until 5) {
-        val deg = rotationDeg + i * 72f
-        val rad = deg * PI / 180.0
-        val petalCenter = Offset(
-            center.x + (cos(rad) * radiusPx * 0.56f).toFloat(),
-            center.y + (sin(rad) * radiusPx * 0.56f).toFloat()
-        )
-        drawSakuraPetal(petalCenter, radiusPx * 0.46f, deg + 90f, color)
-    }
-    drawCircle(color.copy(alpha = (color.alpha * 1.4f).coerceAtMost(1f)), radiusPx * 0.14f, center)
-}
-
-private fun DrawScope.drawSeigaihaPattern(
-    startY: Float,
-    maxY: Float,
-    radius: Float,
-    color: Color,
-    startXFraction: Float = 0f
-) {
-    val stroke = Stroke(width = 1.2.dp.toPx())
-    val stepX = radius * 2f
-    val stepY = radius * 0.62f
-    val startX = size.width * startXFraction
-    var row = 0
-    var y = startY + radius * 0.5f
-    while (y - radius <= maxY) {
-        val offsetX = if (row % 2 == 1) radius else 0f
-        var x = startX - radius + offsetX
-        while (x - radius <= size.width + radius) {
-            for (ring in 1..3) {
-                val r = radius * (ring / 3f)
-                drawArc(
-                    color = color,
-                    startAngle = 180f,
-                    sweepAngle = 180f,
-                    useCenter = false,
-                    topLeft = Offset(x - r, y - r),
-                    size = Size(r * 2f, r * 2f),
-                    style = stroke
-                )
-            }
-            x += stepX
-        }
-        y += stepY
-        row++
-    }
-}
-
-private fun DrawScope.drawMapleStar(
-    center: Offset,
-    radiusPx: Float,
-    rotationDeg: Float,
-    color: Color
-) {
-    val lobeAngles = floatArrayOf(-90f, -52f, -14f, 24f, 156f, 194f, 232f)
-    val lobeLengths = floatArrayOf(1.0f, 0.88f, 0.72f, 0.46f, 0.46f, 0.72f, 0.88f)
-    rotate(degrees = rotationDeg, pivot = center) {
-        val p = Path()
-        for (i in lobeAngles.indices) {
-            val angle = lobeAngles[i] * PI / 180.0
-            val tipR = radiusPx * lobeLengths[i]
-            val tip = Offset(
-                center.x + (cos(angle) * tipR).toFloat(),
-                center.y + (sin(angle) * tipR).toFloat()
-            )
-            val prevAngle = (lobeAngles[i] - 18f) * PI / 180.0
-            val nextAngle = (lobeAngles[i] + 18f) * PI / 180.0
-            val valleyR = radiusPx * 0.34f
-            val v1 = Offset(
-                center.x + (cos(prevAngle) * valleyR).toFloat(),
-                center.y + (sin(prevAngle) * valleyR).toFloat()
-            )
-            val v2 = Offset(
-                center.x + (cos(nextAngle) * valleyR).toFloat(),
-                center.y + (sin(nextAngle) * valleyR).toFloat()
-            )
-            if (i == 0) p.moveTo(v1.x, v1.y) else p.lineTo(v1.x, v1.y)
-            p.lineTo(tip.x, tip.y)
-            p.lineTo(v2.x, v2.y)
-        }
-        p.close()
-        drawPath(p, color)
-        drawLine(
-            color = color,
-            start = Offset(center.x, center.y + radiusPx * 0.25f),
-            end = Offset(center.x, center.y + radiusPx * 0.95f),
-            strokeWidth = 1.6.dp.toPx(),
-            cap = StrokeCap.Round
-        )
-    }
-}
-
-private fun DrawScope.drawFourPointStar(
-    center: Offset,
-    radiusPx: Float,
-    color: Color
-) {
-    val p = Path().apply {
-        moveTo(center.x, center.y - radiusPx)
-        quadraticTo(center.x, center.y, center.x + radiusPx, center.y)
-        quadraticTo(center.x, center.y, center.x, center.y + radiusPx)
-        quadraticTo(center.x, center.y, center.x - radiusPx, center.y)
-        quadraticTo(center.x, center.y, center.x, center.y - radiusPx)
-        close()
-    }
-    drawPath(p, color)
-}
-
-/**
- * 120Hz GPU-accelerated Japanese Ink-Wash Curtain (`和纸墨晕转场`) for theme switching.
- *
- * All animation reads occur strictly inside draw-phase (`drawBehind` + `graphicsLayer`) so the
- * underlying UI tree recomposes ONLY ONCE at the midpoint behind the ink veil — zero multi-frame
- * stutter, zero half-morphed corners/fonts, silky 120fps bloom & dissolve.
- */
 @Composable
 fun ThemeTransitionCurtain(
     targetSeed: KotobaThemeSeed,
@@ -701,148 +479,9 @@ fun ThemeTransitionCurtain(
     onCommitSeed: (KotobaThemeSeed) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var activeTransitionSeed by remember { mutableStateOf<KotobaThemeSeed?>(null) }
-    val bloomProgress = remember { Animatable(0f) }
-    val curtainAlpha = remember { Animatable(0f) }
-    val badgeScale = remember { Animatable(0.92f) }
-
     LaunchedEffect(targetSeed) {
-        if (targetSeed == displayedSeed) {
-            activeTransitionSeed = null
-            return@LaunchedEffect
-        }
-        activeTransitionSeed = targetSeed
-        bloomProgress.snapTo(0.08f)
-        curtainAlpha.snapTo(0f)
-        badgeScale.snapTo(0.92f)
-
-        // Phase 1: Radial ink-wash bloom sweeps smoothly across screen (~180ms)
-        val bloomJob = launch {
-            bloomProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
-            )
-        }
-        val alphaInJob = launch {
-            curtainAlpha.animateTo(
-                targetValue = 0.96f,
-                animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing)
-            )
-        }
-        val scaleInJob = launch {
-            badgeScale.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 210, easing = FastOutSlowInEasing)
-            )
-        }
-        bloomJob.join()
-        alphaInJob.join()
-        scaleInJob.join()
-
-        // Single-frame atomic theme swap behind the veil (zero visible layout jump!)
-        onCommitSeed(targetSeed)
-        delay(65)
-
-        // Phase 2: Gentle dissolve unveiling the transformed theme world (~260ms)
-        val alphaOutJob = launch {
-            curtainAlpha.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(durationMillis = 270, easing = FastOutSlowInEasing)
-            )
-        }
-        val scaleOutJob = launch {
-            badgeScale.animateTo(
-                targetValue = 1.05f,
-                animationSpec = tween(durationMillis = 270, easing = FastOutSlowInEasing)
-            )
-        }
-        alphaOutJob.join()
-        scaleOutJob.join()
-        activeTransitionSeed = null
-    }
-
-    val seed = activeTransitionSeed ?: return
-    val primaryColor = Color(seed.previewHex)
-    val secondaryColor = Color(seed.secondaryPreviewHex)
-    val emblemFont = if (seed == KotobaThemeSeed.WASHI_BAMBOO || seed == KotobaThemeSeed.MOMIJI_CLAY) {
-        FontFamily.Serif
-    } else {
-        FontFamily.SansSerif
-    }
-    val accentTint = if (seed == KotobaThemeSeed.MOMIJI_CLAY) Color(0xFFF4CA74) else Color.White
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .drawBehind {
-                val a = curtainAlpha.value
-                if (a <= 0.005f) return@drawBehind
-                val p = bloomProgress.value
-                val origin = Offset(size.width * 0.82f, size.height * 0.08f)
-                val maxRadius = hypot(size.width.toDouble(), size.height.toDouble()).toFloat() * 1.15f
-                val currentRadius = (maxRadius * p).coerceAtLeast(1f)
-                val brush = Brush.radialGradient(
-                    colors = listOf(
-                        primaryColor.copy(alpha = a),
-                        secondaryColor.copy(alpha = a * 0.96f)
-                    ),
-                    center = origin,
-                    radius = currentRadius
-                )
-                drawCircle(
-                    brush = brush,
-                    radius = currentRadius,
-                    center = origin
-                )
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.graphicsLayer {
-                val a = curtainAlpha.value
-                alpha = ((a - 0.15f) / 0.81f).coerceIn(0f, 1f)
-                val s = badgeScale.value
-                scaleX = s
-                scaleY = s
-            }
-        ) {
-            Surface(
-                shape = RoundedCornerShape(
-                    when (seed) {
-                        KotobaThemeSeed.AIZOME_INDIGO -> 8.dp
-                        KotobaThemeSeed.MOMIJI_CLAY -> 16.dp
-                        KotobaThemeSeed.SAKURA_WASHI -> 36.dp
-                        else -> 24.dp
-                    }
-                ),
-                color = accentTint.copy(alpha = 0.14f),
-                border = BorderStroke(1.2.dp, accentTint.copy(alpha = 0.42f)),
-                modifier = Modifier.size(84.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = seed.watermarkKanji,
-                        fontFamily = emblemFont,
-                        fontSize = 44.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = accentTint
-                    )
-                }
-            }
-            Text(
-                text = seed.displayName.removeSuffix("（默认）"),
-                fontFamily = emblemFont,
-                style = MaterialTheme.typography.headlineSmall,
-                color = Color.White,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = seed.vibeSubtitle,
-                style = MaterialTheme.typography.labelLarge,
-                color = accentTint.copy(alpha = 0.88f)
-            )
+        if (targetSeed != displayedSeed) {
+            onCommitSeed(targetSeed)
         }
     }
 }

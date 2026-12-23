@@ -78,6 +78,9 @@ interface ContentDao {
     @Query("SELECT * FROM vocab_entries WHERE jlpt_level = :jlptLevel ORDER BY stable_id ASC")
     suspend fun getVocabByJlptLevel(jlptLevel: Int): List<VocabEntity>
 
+    @Query("SELECT * FROM vocab_entries WHERE conjugations_pipe != '' ORDER BY jlpt_level DESC, stable_id ASC")
+    suspend fun getConjugatableVocab(): List<VocabEntity>
+
     @Query("SELECT * FROM vocab_entries WHERE pos_code = :posCode ORDER BY RANDOM() LIMIT :limit")
     suspend fun getRandomDistractorsByPos(posCode: String, limit: Int): List<VocabEntity>
 

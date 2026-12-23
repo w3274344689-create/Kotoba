@@ -43,4 +43,19 @@ interface ProgressDao {
 
     @Query("SELECT COUNT(*) FROM review_logs WHERE reviewed_at_epoch_ms >= :sinceEpochMs")
     fun observeReviewCountSince(sinceEpochMs: Long): Flow<Int>
+
+    @Query("DELETE FROM review_logs WHERE reviewed_at_epoch_ms < :cutoffEpochMs")
+    suspend fun pruneLogsOlderThan(cutoffEpochMs: Long): Int
+
+    @Query(
+        """
+        DELETE FROM review_logs
+        WHERE id NOT IN (
+            SELECT id FROM review_logs
+            ORDER BY reviewed_at_epoch_ms DESC
+            LIMIT :maxRows
+        )
+        """
+    )
+    suspend fun pruneLogsExceedingLimit(maxRows: Int): Int
 }

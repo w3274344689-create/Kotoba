@@ -9,6 +9,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,7 +28,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
@@ -37,21 +40,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -64,8 +59,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -75,11 +75,16 @@ import com.kotoba.app.data.progress.FsrsCardEntity
 import com.kotoba.app.data.repository.KotobaRepository
 import com.kotoba.app.domain.audio.AudioPlayer
 import com.kotoba.app.domain.lyrics.LyricsStore
-import com.kotoba.app.domain.lyrics.SavedSong
 import com.kotoba.app.ui.components.KotobaIcons
 import com.kotoba.app.ui.components.PitchAccentText
 import com.kotoba.app.ui.theme.KotobaMotion
 import com.kotoba.app.ui.theme.LocalKotobaAtmosphere
+import com.kotoba.app.ui.theme.M3CookieShape
+import com.kotoba.app.ui.theme.m3ExpressivePress
+import com.kotoba.app.ui.theme.m3HorizontalSegmentedShape
+import com.kotoba.app.ui.theme.m3SegmentedShape
+import com.kotoba.app.ui.theme.performLightTickHaptic
+import com.kotoba.app.ui.theme.rememberM3HorizontalMorphingShape
 import com.kotoba.app.ui.theme.rememberNativeAndroidFlingBehavior
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -136,6 +141,9 @@ fun GroupsScreen(
     onStartBookmarkSession: () -> Unit,
     onStartWeakWordsSession: () -> Unit,
     onStartSongVocabSession: (List<String>) -> Unit,
+    onOpenQuickSentence: () -> Unit,
+    onOpenFlashcards: (title: String, words: List<VocabEntity>) -> Unit,
+    onOpenRadio: (title: String, words: List<VocabEntity>) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -270,21 +278,20 @@ fun GroupsScreen(
         }
     }
 
+    val view = LocalView.current
     val atmosphere = LocalKotobaAtmosphere.current
     val scheme = MaterialTheme.colorScheme
-    val cardBorder = atmosphere.cardBorder(scheme)
     val cardSurface = atmosphere.cardSurface(scheme)
-    val cardElevation = CardDefaults.cardElevation(defaultElevation = atmosphere.cardElevation)
 
     Column(
         modifier = Modifier.fillMaxSize()
     ) {
-        // Unified compact header sitting snugly right below the status bar (zero wasted void!)
+        // Unified compact header sitting snugly right below the status bar (18dp aligned across all 4 tabs)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 18.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -308,6 +315,7 @@ fun GroupsScreen(
                 selectedGroup != null -> selectedGroup.title
                 showLyrics && searchQuery.isBlank() -> "歌词学日语"
                 showWeakWords && searchQuery.isBlank() -> "高频错题本"
+                showBookmarks && searchQuery.isBlank() -> "我的生词本"
                 else -> "词库 · $totalVocabCount 词"
             }
             AnimatedContent(
@@ -338,25 +346,104 @@ fun GroupsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                        .padding(horizontal = 18.dp, vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
+                    // Pixel-style borderless pill search bar + tonal sentence scan button (unified 46dp height)
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("搜索汉字、假名、罗马音或释义...", maxLines = 1) },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                        trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { searchQuery = "" }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "清空")
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = PillShape50,
+                            color = scheme.surfaceContainerHigh,
+                            contentColor = scheme.onSurface,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(start = 14.dp, end = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = scheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Box(
+                                    modifier = Modifier.weight(1f),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (searchQuery.isEmpty()) {
+                                        Text(
+                                            text = "搜汉字、假名、罗马音或释义…",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = scheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = searchQuery,
+                                        onValueChange = { searchQuery = it },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface),
+                                        cursorBrush = SolidColor(scheme.primary),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { searchQuery = "" },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Close,
+                                            contentDescription = "清空",
+                                            tint = scheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(50)
-                    )
+                        }
+
+                        Surface(
+                            onClick = {
+                                view.performLightTickHaptic()
+                                onOpenQuickSentence()
+                            },
+                            shape = PillShape50,
+                            color = scheme.secondaryContainer,
+                            contentColor = scheme.onSecondaryContainer,
+                            modifier = Modifier.height(46.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    KotobaIcons.SentenceScan,
+                                    contentDescription = "随手贴一句标假名",
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Text(
+                                    text = "句读",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
 
                     val levels = remember(jlptCounts) {
                         listOf<Pair<Int?, String>>(
@@ -368,13 +455,20 @@ fun GroupsScreen(
                             1 to "N1 · ${jlptCounts[1] ?: 0}"
                         )
                     }
+                    // Borderless Tonal Pills with subtle visual separator between functional collections & JLPT levels
                     LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         item(key = "lyrics_chip") {
-                            FilterChip(
+                            M3TonalFilterPill(
                                 selected = showLyrics && searchQuery.isBlank(),
+                                label = "歌词学日语",
+                                leadingIcon = KotobaIcons.MusicNote,
+                                accentContainer = scheme.tertiaryContainer,
+                                accentContent = scheme.onTertiaryContainer,
                                 onClick = {
+                                    view.performLightTickHaptic()
                                     searchQuery = ""
                                     selectedJlpt = null
                                     showBookmarks = false
@@ -383,21 +477,18 @@ fun GroupsScreen(
                                     if (!showLyrics) {
                                         viewState = GroupsViewState.Grid(dimension)
                                     }
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        KotobaIcons.MusicNote,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                label = { Text("歌词学日语", maxLines = 1, softWrap = false) }
+                                }
                             )
                         }
                         item(key = "weak_words_chip") {
-                            FilterChip(
+                            M3TonalFilterPill(
                                 selected = showWeakWords && searchQuery.isBlank(),
+                                label = "错题本 · $weakVocabCount",
+                                leadingIcon = KotobaIcons.Flame,
+                                accentContainer = scheme.tertiaryContainer,
+                                accentContent = scheme.onTertiaryContainer,
                                 onClick = {
+                                    view.performLightTickHaptic()
                                     searchQuery = ""
                                     selectedJlpt = null
                                     showLyrics = false
@@ -406,21 +497,18 @@ fun GroupsScreen(
                                     if (!showWeakWords) {
                                         viewState = GroupsViewState.Grid(dimension)
                                     }
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        KotobaIcons.Flame,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                label = { Text("错题本 · $weakVocabCount", maxLines = 1, softWrap = false) }
+                                }
                             )
                         }
                         item(key = "bookmarks_chip") {
-                            FilterChip(
+                            M3TonalFilterPill(
                                 selected = showBookmarks && searchQuery.isBlank(),
+                                label = "生词本 · ${bookmarkedIds.size}",
+                                leadingIcon = if (showBookmarks) KotobaIcons.StarFilled else KotobaIcons.StarOutline,
+                                accentContainer = scheme.tertiaryContainer,
+                                accentContent = scheme.onTertiaryContainer,
                                 onClick = {
+                                    view.performLightTickHaptic()
                                     searchQuery = ""
                                     selectedJlpt = null
                                     showLyrics = false
@@ -429,21 +517,28 @@ fun GroupsScreen(
                                     if (!showBookmarks) {
                                         viewState = GroupsViewState.Grid(dimension)
                                     }
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        if (showBookmarks) KotobaIcons.StarFilled else KotobaIcons.StarOutline,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                label = { Text("生词本 · ${bookmarkedIds.size}", maxLines = 1, softWrap = false) }
+                                }
+                            )
+                        }
+                        item(key = "filter_divider") {
+                            Box(
+                                modifier = Modifier
+                                    .padding(horizontal = 2.dp)
+                                    .width(1.dp)
+                                    .height(16.dp)
+                                    .clip(PillShape50)
+                                    .background(scheme.outlineVariant.copy(alpha = 0.6f))
                             )
                         }
                         items(levels, key = { it.first ?: -1 }) { (lvl, label) ->
-                            FilterChip(
+                            M3TonalFilterPill(
                                 selected = !showLyrics && !showWeakWords && !showBookmarks && selectedJlpt == lvl && searchQuery.isBlank(),
+                                label = label,
+                                leadingIcon = null,
+                                accentContainer = scheme.primaryContainer,
+                                accentContent = scheme.onPrimaryContainer,
                                 onClick = {
+                                    view.performLightTickHaptic()
                                     searchQuery = ""
                                     showLyrics = false
                                     showWeakWords = false
@@ -456,8 +551,7 @@ fun GroupsScreen(
                                             GroupsViewState.Jlpt(lvl, repository.getVocabForJlptLevel(lvl))
                                         }
                                     }
-                                },
-                                label = { Text(label, maxLines = 1, softWrap = false) }
+                                }
                             )
                         }
                     }
@@ -514,8 +608,10 @@ fun GroupsScreen(
 
                     is GroupsViewState.GroupDetail -> VocabWordLazyList(
                         headerTitle = state.group.subtitle,
-                        ctaLabel = "对本组发起主动回忆训练（${state.words.size} 词）",
+                        ctaLabel = "主动回忆",
                         onCtaClick = { onStartGroupSession(state.group.dimension, state.group.groupCode) },
+                        onFlashcardsClick = { onOpenFlashcards(state.group.title, it) },
+                        onRadioClick = { onOpenRadio(state.group.title, it) },
                         words = state.words,
                         fsrsMap = fsrsMap,
                         bookmarkedIds = bookmarkedIds,
@@ -527,9 +623,19 @@ fun GroupsScreen(
                     )
 
                     is GroupsViewState.Bookmarks -> VocabWordLazyList(
-                        headerTitle = if (state.words.isEmpty()) "还没有收藏生词，点击任意词卡右侧星标即可收录" else "我的生词本共收藏 ${state.words.size} 词",
-                        ctaLabel = if (state.words.isNotEmpty()) "发起生词本专项回炉训练（${state.words.size} 词）" else null,
+                        headerTitle = "我的生词本共收藏 ${state.words.size} 词",
+                        emptyTitle = "生词本还是空的",
+                        emptySubtitle = "在背词、查词或歌词里点亮右侧星标，即可收录到这里随时巩固",
+                        emptyIcon = KotobaIcons.StarOutline,
+                        emptyActionLabel = "浏览全部分组",
+                        onEmptyAction = {
+                            showBookmarks = false
+                            viewState = GroupsViewState.Grid(dimension)
+                        },
+                        ctaLabel = if (state.words.isNotEmpty()) "主动回忆" else null,
                         onCtaClick = onStartBookmarkSession,
+                        onFlashcardsClick = { onOpenFlashcards("我的生词本", it) },
+                        onRadioClick = { onOpenRadio("我的生词本", it) },
                         words = state.words,
                         fsrsMap = fsrsMap,
                         bookmarkedIds = bookmarkedIds,
@@ -541,13 +647,19 @@ fun GroupsScreen(
                     )
 
                     is GroupsViewState.WeakWords -> VocabWordLazyList(
-                        headerTitle = if (state.words.isEmpty()) {
-                            "太棒了！目前没有高频易忘词，复习中点「重来」或偏难的词会自动聚合到这里"
-                        } else {
-                            "FSRS 自动聚合 ${state.words.size} 个高频易忘词（按遗忘次数与薄弱度排序）"
+                        headerTitle = "FSRS 自动聚合 ${state.words.size} 个高频易忘词（按薄弱度排序）",
+                        emptyTitle = "目前没有高频错题",
+                        emptySubtitle = "复习中点「重来」或偏难的词会自动汇总到这里进行定向扫盲",
+                        emptyIcon = KotobaIcons.Flame,
+                        emptyActionLabel = "回到全部分组",
+                        onEmptyAction = {
+                            showWeakWords = false
+                            viewState = GroupsViewState.Grid(dimension)
                         },
-                        ctaLabel = if (state.words.isNotEmpty()) "发起错题本专项扫盲训练（${state.words.size} 词）" else null,
+                        ctaLabel = if (state.words.isNotEmpty()) "扫盲训练" else null,
                         onCtaClick = onStartWeakWordsSession,
+                        onFlashcardsClick = { onOpenFlashcards("高频错题本", it) },
+                        onRadioClick = { onOpenRadio("高频错题本", it) },
                         words = state.words,
                         fsrsMap = fsrsMap,
                         bookmarkedIds = bookmarkedIds,
@@ -560,8 +672,15 @@ fun GroupsScreen(
 
                     is GroupsViewState.Search -> VocabWordLazyList(
                         headerTitle = "搜索「${state.query}」共命中 ${state.words.size} 条（最多显示 80 条）",
+                        emptyTitle = "未找到「${state.query}」相关词汇",
+                        emptySubtitle = "可尝试输入平假名、汉字原型，或点右上「句读」整句拆词",
+                        emptyIcon = KotobaIcons.SentenceScan,
+                        emptyActionLabel = "清空搜索",
+                        onEmptyAction = { searchQuery = "" },
                         ctaLabel = null,
                         onCtaClick = {},
+                        onFlashcardsClick = { onOpenFlashcards("搜索：${state.query}", it) },
+                        onRadioClick = { onOpenRadio("搜索：${state.query}", it) },
                         words = state.words,
                         fsrsMap = fsrsMap,
                         bookmarkedIds = bookmarkedIds,
@@ -573,9 +692,11 @@ fun GroupsScreen(
                     )
 
                     is GroupsViewState.Jlpt -> VocabWordLazyList(
-                        headerTitle = "JLPT N${state.level} 离线全量词汇",
-                        ctaLabel = "发起 JLPT N${state.level} 专项主动回忆训练（${state.words.size} 词）",
+                        headerTitle = "JLPT N${state.level} 离线全量词汇（共 ${state.words.size} 词）",
+                        ctaLabel = "主动回忆",
                         onCtaClick = { onStartJlptSession(state.level) },
+                        onFlashcardsClick = { onOpenFlashcards("JLPT N${state.level}", it) },
+                        onRadioClick = { onOpenRadio("JLPT N${state.level}", it) },
                         words = state.words,
                         fsrsMap = fsrsMap,
                         bookmarkedIds = bookmarkedIds,
@@ -593,27 +714,61 @@ fun GroupsScreen(
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             flingBehavior = nativeFling,
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             item(key = "dimension_switch", contentType = "segmented") {
-                                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                    SegmentedButton(
-                                        selected = state.dimension == "CONTEXT",
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    val isContext = state.dimension == "CONTEXT"
+                                    Surface(
                                         onClick = {
+                                            view.performLightTickHaptic()
                                             dimension = "CONTEXT"
                                             viewState = GroupsViewState.Grid("CONTEXT")
                                         },
-                                        shape = SegmentedButtonDefaults.itemShape(0, 2)
-                                    ) { Text("18 语境场景", maxLines = 1, softWrap = false) }
-                                    SegmentedButton(
-                                        selected = state.dimension == "POS",
+                                        shape = m3HorizontalSegmentedShape(0, 2, outerCorner = 20.dp, innerCorner = 6.dp),
+                                        color = if (isContext) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                                        contentColor = if (isContext) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(40.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                "18 语境场景",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = if (isContext) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                    Surface(
                                         onClick = {
+                                            view.performLightTickHaptic()
                                             dimension = "POS"
                                             viewState = GroupsViewState.Grid("POS")
                                         },
-                                        shape = SegmentedButtonDefaults.itemShape(1, 2)
-                                    ) { Text("7 词性结构", maxLines = 1, softWrap = false) }
+                                        shape = m3HorizontalSegmentedShape(1, 2, outerCorner = 20.dp, innerCorner = 6.dp),
+                                        color = if (!isContext) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                                        contentColor = if (!isContext) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(40.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                "7 词性结构",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = if (!isContext) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
                                 }
                             }
 
@@ -638,16 +793,20 @@ fun GroupsScreen(
                                             masteredByPos[group.groupCode] ?: 0
                                         }
                                         val progress = if (total > 0) mastered.toFloat() / total else 0f
+                                        val tileInteraction = remember { MutableInteractionSource() }
 
-                                        Card(
-                                            onClick = { onSelectGroup(group) },
-                                            modifier = Modifier.weight(1f),
+                                        Surface(
+                                            onClick = {
+                                                view.performLightTickHaptic()
+                                                onSelectGroup(group)
+                                            },
+                                            interactionSource = tileInteraction,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .m3ExpressivePress(tileInteraction, pressedScale = 0.97f),
                                             shape = atmosphere.cardShape,
-                                            border = cardBorder,
-                                            elevation = cardElevation,
-                                            colors = CardDefaults.cardColors(
-                                                containerColor = cardSurface
-                                            )
+                                            color = cardSurface,
+                                            contentColor = scheme.onSurface
                                         ) {
                                             Column(
                                                 modifier = Modifier.padding(14.dp),
@@ -660,22 +819,22 @@ fun GroupsScreen(
                                                 ) {
                                                     Surface(
                                                         shape = atmosphere.badgeShape,
-                                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                                        color = scheme.secondaryContainer,
+                                                        contentColor = scheme.onSecondaryContainer,
                                                         modifier = Modifier.size(34.dp)
                                                     ) {
                                                         Box(contentAlignment = Alignment.Center) {
                                                             Text(
                                                                 text = groupEmblem(group.groupCode),
                                                                 style = MaterialTheme.typography.titleMedium,
-                                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
                                                                 fontWeight = FontWeight.Bold
                                                             )
                                                         }
                                                     }
                                                     Text(
                                                         text = "$total 词",
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        color = MaterialTheme.colorScheme.primary,
+                                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                                        color = scheme.primary,
                                                         fontWeight = FontWeight.SemiBold
                                                     )
                                                 }
@@ -688,7 +847,7 @@ fun GroupsScreen(
                                                 Text(
                                                     text = group.subtitle,
                                                     style = MaterialTheme.typography.labelMedium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    color = scheme.onSurfaceVariant,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
@@ -698,7 +857,11 @@ fun GroupsScreen(
                                                         .fillMaxWidth()
                                                         .height(5.dp)
                                                         .clip(PillShape50),
-                                                    strokeCap = StrokeCap.Round
+                                                    color = scheme.primary,
+                                                    trackColor = scheme.surfaceContainerHighest,
+                                                    strokeCap = StrokeCap.Round,
+                                                    gapSize = 0.dp,
+                                                    drawStopIndicator = {}
                                                 )
                                             }
                                         }
@@ -834,16 +997,65 @@ fun GroupsScreen(
 }
 
 @Composable
+private fun M3TonalFilterPill(
+    selected: Boolean,
+    label: String,
+    leadingIcon: ImageVector?,
+    accentContainer: androidx.compose.ui.graphics.Color,
+    accentContent: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = PillShape50,
+        color = if (selected) accentContainer else scheme.surfaceContainerHigh,
+        contentColor = if (selected) accentContent else scheme.onSurfaceVariant,
+        modifier = Modifier.height(34.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
 private fun VocabWordLazyList(
     headerTitle: String,
+    emptyTitle: String = "暂无符合条件的词汇",
+    emptySubtitle: String = "切换筛选条件或继续学习积累新词",
+    emptyIcon: ImageVector = KotobaIcons.BookOpen,
+    emptyActionLabel: String? = null,
+    onEmptyAction: (() -> Unit)? = null,
     ctaLabel: String?,
     onCtaClick: () -> Unit,
+    onFlashcardsClick: (List<VocabEntity>) -> Unit,
+    onRadioClick: (List<VocabEntity>) -> Unit,
     words: List<VocabEntity>,
     fsrsMap: Map<String, FsrsCardEntity>,
     bookmarkedIds: Set<String>,
     onToggleBookmark: (String) -> Unit,
     onWordClick: (VocabEntity) -> Unit
 ) {
+    val view = LocalView.current
+    val scheme = MaterialTheme.colorScheme
     var masteryFilter by remember(headerTitle) { mutableStateOf(MasteryFilter.ALL) }
     val filteredWords = remember(words, fsrsMap, masteryFilter) {
         when (masteryFilter) {
@@ -857,64 +1069,251 @@ private fun VocabWordLazyList(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         flingBehavior = nativeFling,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        item(key = "list_header", contentType = "header") {
-            Text(
-                text = headerTitle,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
         if (words.isNotEmpty()) {
+            item(key = "list_header", contentType = "header") {
+                Text(
+                    text = headerTitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+            }
+
+            // Borderless M3 Expressive Connected Mastery Filter Strip
             item(key = "mastery_filter", contentType = "filter") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MasteryFilter.entries.forEach { f ->
-                        FilterChip(
-                            selected = masteryFilter == f,
-                            onClick = { masteryFilter = f },
-                            label = { Text(f.label, maxLines = 1, softWrap = false) }
-                        )
+                val entries = MasteryFilter.entries
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    entries.forEachIndexed { idx, f ->
+                        val selected = masteryFilter == f
+                        Surface(
+                            onClick = {
+                                view.performLightTickHaptic()
+                                masteryFilter = f
+                            },
+                            shape = m3HorizontalSegmentedShape(idx, entries.size, outerCorner = 18.dp, innerCorner = 5.dp),
+                            color = if (selected) scheme.secondaryContainer else scheme.surfaceContainerHigh,
+                            contentColor = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = f.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
-        if (ctaLabel != null && words.isNotEmpty()) {
+
+        // M3 Expressive Morphing Connected Action Bar (主动回忆 | 速刷闪卡 | 磨耳朵)
+        if (filteredWords.isNotEmpty()) {
             item(key = "list_cta", contentType = "cta") {
-                Button(
-                    onClick = onCtaClick,
+                val count = if (ctaLabel != null) 3 else 2
+                val ctaInteraction = remember { MutableInteractionSource() }
+                val flashInteraction = remember { MutableInteractionSource() }
+                val radioInteraction = remember { MutableInteractionSource() }
+
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp),
-                    shape = PillShape50
+                        .padding(bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    Text(ctaLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    var slot = 0
+                    if (ctaLabel != null) {
+                        val shape = rememberM3HorizontalMorphingShape(slot++, count, ctaInteraction, outerCorner = 22.dp, innerCorner = 6.dp)
+                        Surface(
+                            onClick = {
+                                view.performLightTickHaptic()
+                                onCtaClick()
+                            },
+                            interactionSource = ctaInteraction,
+                            shape = shape,
+                            color = scheme.primary,
+                            contentColor = scheme.onPrimary,
+                            modifier = Modifier
+                                .weight(1.22f)
+                                .height(44.dp)
+                                .m3ExpressivePress(ctaInteraction, pressedScale = 0.97f)
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    ctaLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    val flashShape = rememberM3HorizontalMorphingShape(slot++, count, flashInteraction, outerCorner = 22.dp, innerCorner = 6.dp)
+                    Surface(
+                        onClick = {
+                            view.performLightTickHaptic()
+                            onFlashcardsClick(filteredWords.take(40))
+                        },
+                        interactionSource = flashInteraction,
+                        shape = flashShape,
+                        color = scheme.secondaryContainer,
+                        contentColor = scheme.onSecondaryContainer,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .m3ExpressivePress(flashInteraction, pressedScale = 0.97f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(KotobaIcons.Flashcards, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("速刷闪卡", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        }
+                    }
+                    val radioShape = rememberM3HorizontalMorphingShape(slot, count, radioInteraction, outerCorner = 22.dp, innerCorner = 6.dp)
+                    Surface(
+                        onClick = {
+                            view.performLightTickHaptic()
+                            onRadioClick(filteredWords.take(50))
+                        },
+                        interactionSource = radioInteraction,
+                        shape = radioShape,
+                        color = scheme.tertiaryContainer,
+                        contentColor = scheme.onTertiaryContainer,
+                        modifier = Modifier
+                            .weight(0.95f)
+                            .height(44.dp)
+                            .m3ExpressivePress(radioInteraction, pressedScale = 0.97f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(KotobaIcons.Headphones, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("磨耳朵", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        }
+                    }
                 }
             }
         }
-        items(
-            items = filteredWords,
-            key = { it.stableId },
-            contentType = { "vocab_card" }
-        ) { vocab ->
-            VocabListCard(
-                vocab = vocab,
-                mastered = (fsrsMap[vocab.stableId]?.stability ?: 0.0) >= 3.0,
-                starred = vocab.stableId in bookmarkedIds,
-                onToggleStar = { onToggleBookmark(vocab.stableId) },
-                onClick = { onWordClick(vocab) }
-            )
+
+        // Centered M3 Expressive 8-Petal Cookie Empty State
+        if (filteredWords.isEmpty()) {
+            item(key = "empty_state", contentType = "empty") {
+                val cookie8 = remember { M3CookieShape(lobes = 8, amplitudeFraction = 0.07f) }
+                val isFilterEmpty = words.isNotEmpty()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 56.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = cookie8,
+                        color = scheme.secondaryContainer,
+                        contentColor = scheme.onSecondaryContainer,
+                        modifier = Modifier.size(68.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = emptyIcon,
+                                contentDescription = null,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (isFilterEmpty) "当前筛选下暂无词汇" else emptyTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = if (isFilterEmpty) "点下方按钮切回「全部」，查看本组全部 ${words.size} 个词汇" else emptySubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    val actionLabel = if (isFilterEmpty) "显示全部词汇" else emptyActionLabel
+                    val actionHandler = if (isFilterEmpty) ({ masteryFilter = MasteryFilter.ALL }) else onEmptyAction
+                    if (actionLabel != null && actionHandler != null) {
+                        Spacer(Modifier.height(2.dp))
+                        Surface(
+                            onClick = {
+                                view.performLightTickHaptic()
+                                actionHandler()
+                            },
+                            shape = PillShape50,
+                            color = scheme.primaryContainer,
+                            contentColor = scheme.onPrimaryContainer,
+                            modifier = Modifier.height(40.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 20.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = actionLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            // M3 Expressive Vertical Segmented Connected Vocab Card Group (2dp seam!)
+            itemsIndexed(
+                items = filteredWords,
+                key = { _, it -> it.stableId },
+                contentType = { _, _ -> "vocab_card" }
+            ) { idx, vocab ->
+                VocabListCard(
+                    vocab = vocab,
+                    mastered = (fsrsMap[vocab.stableId]?.stability ?: 0.0) >= 3.0,
+                    starred = vocab.stableId in bookmarkedIds,
+                    shape = m3SegmentedShape(idx, filteredWords.size, outerCorner = 22.dp, innerCorner = 4.dp),
+                    onToggleStar = { onToggleBookmark(vocab.stableId) },
+                    onClick = { onWordClick(vocab) }
+                )
+            }
         }
-        item(key = "bottom_spacer", contentType = "spacer") { Spacer(Modifier.height(12.dp)) }
+        item(key = "bottom_spacer", contentType = "spacer") { Spacer(Modifier.height(16.dp)) }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun VocabListCard(
     vocab: VocabEntity,
     mastered: Boolean,
     starred: Boolean,
+    shape: Shape? = null,
     onToggleStar: () -> Unit,
     onClick: () -> Unit
 ) {
@@ -925,28 +1324,28 @@ internal fun VocabListCard(
     } else {
         atmosphere.cardSurface(scheme)
     }
-    Card(
+    Surface(
         onClick = onClick,
-        shape = atmosphere.cardShape,
-        border = atmosphere.cardBorder(scheme),
-        elevation = CardDefaults.cardElevation(defaultElevation = atmosphere.cardElevation),
-        colors = CardDefaults.cardColors(containerColor = containerColor)
+        shape = shape ?: atmosphere.cardShape,
+        color = containerColor,
+        contentColor = scheme.onSurface,
+        modifier = Modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(horizontal = 15.dp, vertical = 13.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Top
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                FlowRow(
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
                         text = vocab.kanji.ifBlank { vocab.reading },
@@ -955,11 +1354,19 @@ internal fun VocabListCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    PitchAccentText(
-                        reading = vocab.reading,
-                        pitchAccent = vocab.pitchAccent,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+                    if (vocab.kanji.isNotBlank() && vocab.kanji != vocab.reading) {
+                        PitchAccentText(
+                            reading = vocab.reading,
+                            pitchAccent = vocab.pitchAccent,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    } else if (vocab.pitchAccent != null) {
+                        PitchAccentText(
+                            reading = vocab.reading,
+                            pitchAccent = vocab.pitchAccent,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -967,7 +1374,8 @@ internal fun VocabListCard(
                 ) {
                     Surface(
                         shape = PillShape50,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                        color = scheme.surfaceContainerHigh,
+                        contentColor = scheme.onSurfaceVariant
                     ) {
                         Text(
                             text = "${vocab.posLabel} · N${vocab.jlptLevel}",
@@ -983,7 +1391,7 @@ internal fun VocabListCard(
                         Icon(
                             imageVector = if (starred) KotobaIcons.StarFilled else KotobaIcons.StarOutline,
                             contentDescription = "收藏生词",
-                            tint = if (starred) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                            tint = if (starred) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.6f),
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -1000,7 +1408,7 @@ internal fun VocabListCard(
                 Text(
                     text = vocab.exampleJa,
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = scheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

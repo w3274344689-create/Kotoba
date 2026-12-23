@@ -268,4 +268,33 @@ class FsrsSchedulerTest {
         assertTrue(hard <= good)
         assertTrue(good < easy)
     }
+
+    @Test
+    fun sameDayRecovery_againThenGoodEnforcesOvernightConsolidation() {
+        val fresh = FsrsCard(cardId = "kana_seion_001_a", cardType = "KANA")
+        val failed = scheduler.schedule(fresh, ReviewRating.AGAIN, baseTime).updatedCard
+        assertTrue("Initial AGAIN stability should be low", failed.stability < 1.0)
+
+        // Reviewing 10 minutes later on the same day and answering GOOD must require overnight
+        // consolidation (S < 3.0 mastery bar, due +1 day) rather than falsely marking mastered!
+        val recovered = scheduler.schedule(failed, ReviewRating.GOOD, baseTime + 600_000L).updatedCard
+        assertEquals(CardLearningState.REVIEW, recovered.state)
+        assertTrue(
+            "Same-day GOOD graduation should stay below 3.0 mastery until overnight review, got ${recovered.stability}",
+            recovered.stability in 1.0..2.99
+        )
+        assertEquals(1.0, recovered.scheduledDays, 1e-6)
+
+        // After sleeping 1 day and recalling GOOD again, stability naturally crosses >= 3.0 mastery!
+        val nextDay = scheduler.schedule(recovered, ReviewRating.GOOD, baseTime + dayMs).updatedCard
+        assertTrue("Day-1 recall must cross >= 3.0 mastery, got ${nextDay.stability}", nextDay.stability >= 3.0)
+    }
+
+    @Test
+    fun dayZeroHard_doesNotFalselyTriggerWeakWordsThreshold() {
+        val fresh = FsrsCard(cardId = "v_n5_new", cardType = "VOCAB")
+        val hard = scheduler.schedule(fresh, ReviewRating.HARD, baseTime).updatedCard
+        assertTrue("Day-0 HARD difficulty must stay < 6.5 so beginners aren't penalized", hard.difficulty < 6.5)
+        assertEquals(FsrsScheduler.DAY_ZERO_HARD_STABILITY, hard.stability, 1e-6)
+    }
 }

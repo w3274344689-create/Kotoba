@@ -27,7 +27,15 @@
 
 ---
 
-## 三、Android 运行时与测试依赖库
+## 三、内嵌字体资源
+
+| 字体 | 用途说明 | 开源协议 | 上游项目 |
+| :--- | :--- | :--- | :--- |
+| **Cormorant Garamond（SemiBold 子集）** | 海报 9:16 衬线展示数字与拉丁字母（裁剪为 `kotoba_serif_display.ttf`，约 22 KB，启用齐线数字） | **SIL Open Font License 1.1（OFL-1.1）** | https://github.com/CatharsisFonts/Cormorant |
+
+---
+
+## 四、Android 运行时与测试依赖库
 
 | 组件 | 用途说明 | 开源协议 |
 | :--- | :--- | :--- |
